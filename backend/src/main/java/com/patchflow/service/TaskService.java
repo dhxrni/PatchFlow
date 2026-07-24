@@ -31,7 +31,7 @@ public class TaskService {
     private final WhatsAppSenderService whatsAppSenderService;
     private final EntityManager entityManager;
 
-    @Value("${app.upload-dir:./uploads}")
+    @Value("${app.upload-dir:C:/PatchFlow/uploads}")
     private String uploadDir;
 
     // ── Constants ────────────────────────────────────────────────────────────

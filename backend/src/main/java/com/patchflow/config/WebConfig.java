@@ -18,12 +18,20 @@ import java.util.List;
 @RequiredArgsConstructor
 public class WebConfig implements WebMvcConfigurer {
 
-    @Value("${app.upload-dir:./uploads}")
+    @Value("${app.upload-dir:C:/PatchFlow/uploads}")
     private String uploadDir;
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         String path = uploadDir;
+        try {
+            java.io.File dir = new java.io.File(path);
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+        } catch (Exception e) {
+            System.err.println("Could not create upload directory: " + e.getMessage());
+        }
         if (!path.endsWith("/")) {
             path = path + "/";
         }
@@ -34,7 +42,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .addResourceLocations(path);
     }
 
-    @Value("${app.cors.allowed-origins:http://localhost:5173}")
+    @Value("${app.cors.allowed-origins:http://10.1.2.78:8082,http://localhost:5173}")
     private String allowedOriginsStr;
 
     /** CORS configuration — mirrors app.use(cors()) from Express. */

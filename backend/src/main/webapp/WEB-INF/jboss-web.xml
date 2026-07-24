@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jboss-web xmlns="urn:jboss:jboss-web:10.0">
+    <context-root>patchflow</context-root>
+</jboss-web>
