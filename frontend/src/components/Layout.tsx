@@ -3,7 +3,6 @@ import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { LayoutDashboard, CheckSquare, LogOut, Bell, Layers, Users, Share2, BarChart3, Shield, Sun, Moon, ClipboardList, Palette, Settings, Menu, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import api from '../api/client';
-import { SwitchAccountDropdown } from './layout/SwitchAccountDropdown';
 import logo from '../assets/logo.png';
 
 interface NavItemProps {
@@ -302,9 +301,6 @@ function Topbar({ theme, onThemeToggle, onOpenMobileSidebar }: TopbarProps) {
               )}
             </div>
           )}
-        </div>
-        <div className="ml-1 sm:ml-2">
-          <SwitchAccountDropdown />
         </div>
       </div>
     </header>
