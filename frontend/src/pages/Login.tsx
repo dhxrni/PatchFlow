@@ -85,6 +85,10 @@ function RequestAccessPanel({ onClose }: { onClose: () => void }) {
       setError("Password must be at least 6 characters.");
       return;
     }
+    if (form.phone.trim() && !/^\d{10}$/.test(form.phone.trim())) {
+      setError("Phone number must be exactly 10 digits.");
+      return;
+    }
     if (!selectedRole) return;
 
     setLoading(true);
@@ -243,7 +247,10 @@ function RequestAccessPanel({ onClose }: { onClose: () => void }) {
                     id="req-phone"
                     type="tel"
                     value={form.phone}
-                    onChange={update("phone")}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, ''); // only allow digits
+                      if (val.length <= 10) setForm((f) => ({ ...f, phone: val }));
+                    }}
                     placeholder="+91 98765 43210"
                     className="w-full pl-9 pr-4 py-2.5 bg-gray-900 border border-gray-700 rounded-xl text-white text-sm placeholder-gray-600 focus:outline-none focus:border-primary-500 transition"
                   />

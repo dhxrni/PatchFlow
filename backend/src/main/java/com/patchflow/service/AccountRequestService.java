@@ -4,6 +4,7 @@ import com.patchflow.entity.AccountRequest;
 import com.patchflow.entity.User;
 import com.patchflow.repository.AccountRequestRepository;
 import com.patchflow.repository.UserRepository;
+import com.patchflow.util.PhoneValidation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -36,6 +37,10 @@ public class AccountRequestService {
         if (role == null || !ALLOWED_ROLES.contains(role.toUpperCase())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Only CLIENT or VIEWER roles are allowed for self-registration.");
+        }
+
+        if (!PhoneValidation.isValid(phone)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, PhoneValidation.INVALID_MESSAGE);
         }
 
         // Check username uniqueness across both User and AccountRequest tables
@@ -98,6 +103,11 @@ public class AccountRequestService {
             accountRequestRepository.save(req);
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Username '" + req.getUsername() + "' was already taken. Request has been auto-rejected.");
+        }
+
+        // Defensive re-check in case an invalid phone slipped through at submission time
+        if (!PhoneValidation.isValid(req.getPhone())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, PhoneValidation.INVALID_MESSAGE);
         }
 
         // Create the User record

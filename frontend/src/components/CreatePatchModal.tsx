@@ -57,6 +57,7 @@ const CHANGE_TYPES = [
 
 export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalProps) {
   const currentUser = useAuthStore((state) => state.user);
+  const currentUserPhone = useAuthStore((state) => state.user?.phone);
   const isClient = currentUser?.role === 'CLIENT';
 
   // Change ID (auto-generated on open)
@@ -110,6 +111,12 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
       })
       .finally(() => setLoading(false));
   }, [open]);
+
+  useEffect(() => {
+    if (isClient) {
+      setClientPhone(currentUserPhone || '');
+    }
+  }, [isClient, currentUserPhone]);
 
   const managerUsers   = users.filter((u) => u.role === 'MANAGER' || u.role === 'SUPER_ADMIN');
   const developerUsers = users.filter((u) => u.role === 'DEVELOPER');
@@ -380,17 +387,23 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
  
               <label className="space-y-2 text-sm text-gray-400">
                 Client Phone Number
-                <input
-                  type="tel"
-                  value={clientPhone}
-                  onChange={(e) => {
-                    const val = e.target.value.replace(/\D/g, ''); // only allow digits
-                    if (val.length <= 10) setClientPhone(val);
-                  }}
-                  disabled={!isClient && !clientId}
-                  className="w-full rounded-2xl border border-gray-700 bg-gray-800 px-4 py-3 text-white outline-none focus:border-primary-500 disabled:opacity-55 disabled:cursor-not-allowed placeholder-gray-500"
-                  placeholder={isClient || clientId ? "+91 XXXXX XXXXX" : "Select a client first"}
-                />
+                {isClient ? (
+                  <div className="w-full rounded-2xl border border-gray-700/60 bg-gray-850 px-4 py-3 text-gray-300">
+                    {currentUserPhone || 'null'}
+                  </div>
+                ) : (
+                  <input
+                    type="tel"
+                    value={clientPhone}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, ''); // only allow digits
+                      if (val.length <= 10) setClientPhone(val);
+                    }}
+                    disabled={!clientId}
+                    className="w-full rounded-2xl border border-gray-700 bg-gray-800 px-4 py-3 text-white outline-none focus:border-primary-500 disabled:opacity-55 disabled:cursor-not-allowed placeholder-gray-500"
+                    placeholder={clientId ? "+91 XXXXX XXXXX" : "Select a client first"}
+                  />
+                )}
               </label>
             </div>
           )}

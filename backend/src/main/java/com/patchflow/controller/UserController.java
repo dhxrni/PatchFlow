@@ -10,6 +10,7 @@ import com.patchflow.repository.AuditLogRepository;
 import com.patchflow.repository.SessionRepository;
 import com.patchflow.repository.UserManagerRepository;
 import com.patchflow.repository.UserRepository;
+import com.patchflow.util.PhoneValidation;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -186,7 +187,11 @@ public class UserController {
             user.setEmail(body.get("email") != null ? (String) body.get("email") : null);
         }
         if (body.containsKey("phone")) {
-            user.setPhone(body.get("phone") != null ? (String) body.get("phone") : null);
+            String newPhone = body.get("phone") != null ? (String) body.get("phone") : null;
+            if (!PhoneValidation.isValid(newPhone)) {
+                return ResponseEntity.badRequest().body(Map.of("error", PhoneValidation.INVALID_MESSAGE));
+            }
+            user.setPhone(newPhone);
         }
         if (body.containsKey("designation")) {
             user.setDesignation(body.get("designation") != null ? (String) body.get("designation") : null);
@@ -230,7 +235,11 @@ public class UserController {
             existing.setEmail(body.get("email") != null ? (String) body.get("email") : null);
         }
         if (body.containsKey("phone")) {
-            existing.setPhone(body.get("phone") != null ? (String) body.get("phone") : null);
+            String newPhone = body.get("phone") != null ? (String) body.get("phone") : null;
+            if (!PhoneValidation.isValid(newPhone)) {
+                return ResponseEntity.badRequest().body(Map.of("error", PhoneValidation.INVALID_MESSAGE));
+            }
+            existing.setPhone(newPhone);
         }
         if (body.containsKey("role") && body.get("role") != null && !body.get("role").equals(existing.getRole())) {
             entries.add(AuditLog.builder().changedBy(caller.getUserId()).targetUserId(userId).fieldChanged("role").oldValue(existing.getRole()).newValue((String) body.get("role")).reason("Admin updated user role").build());
@@ -263,6 +272,9 @@ public class UserController {
         }
         String email = (String) body.get("email");
         String phone = (String) body.get("phone");
+        if (!PhoneValidation.isValid(phone)) {
+            return ResponseEntity.badRequest().body(Map.of("error", PhoneValidation.INVALID_MESSAGE));
+        }
         String hash = passwordEncoder.encode(password);
         User newUser = User.builder().username(username).passwordHash(hash)
                 .name(name).role(role).designation(designation).email(email).phone(phone).isActive(true)

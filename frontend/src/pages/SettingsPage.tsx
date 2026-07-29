@@ -41,9 +41,14 @@ export default function SettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setMessage(null);
 
+    if (phone.trim() && !/^\d{10}$/.test(phone.trim())) {
+      setMessage({ type: 'error', text: 'Phone number must be exactly 10 digits.' });
+      return;
+    }
+
+    setSaving(true);
     try {
       await api.put('/users/me', { name, email, phone });
       setMessage({ type: 'success', text: 'Profile updated successfully!' });
@@ -193,10 +198,13 @@ export default function SettingsPage() {
                 Phone Number
               </label>
               <input
-                type="text"
+                type="tel"
                 placeholder="Enter phone number"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/\D/g, ''); // only allow digits
+                  if (val.length <= 10) setPhone(val);
+                }}
                 className="w-full bg-gray-950/40 border border-gray-700/60 rounded-xl px-4 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
               />
             </div>
