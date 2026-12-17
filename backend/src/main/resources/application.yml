@@ -3,38 +3,18 @@ spring:
     name: patchflow-api
 
   mail:
-    host: ${SPRING_MAIL_HOST:10.1.2.50}
-    port: ${SPRING_MAIL_PORT:25}
-    username: ${SPRING_MAIL_USERNAME:info@upcl.org}
-    password: ${SPRING_MAIL_PASSWORD:your_mail_password_here}
-    properties:
-      mail:
-        smtp:
-          auth: true
-          starttls:
-            enable: false
+    
 
   datasource:
-    url: jdbc:mysql://10.1.2.86:3306/PMS?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata&tinyInt1isBit=false
-    username: Shivansh
-    password: "Shiv#20267"
-    driver-class-name: com.mysql.cj.jdbc.Driver
+ 
 
     hikari:
-      pool-name: PatchFlowHikariCP
-      connection-timeout: 30000
-      idle-timeout: 600000
-      max-lifetime: 1800000
-      maximum-pool-size: 5
-      minimum-idle: 1
-      auto-commit: true
+   
 
   jpa:
     hibernate:
       ddl-auto: validate
-      naming:
-        physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
-        implicit-strategy: org.hibernate.boot.model.naming.ImplicitNamingStrategyLegacyJpaImpl
+      naming: 
     properties:
       hibernate:
         dialect: org.hibernate.dialect.MySQLDialect
@@ -64,16 +44,11 @@ app:
   # DEPLOYMENT → uncomment below, comment the LOCAL RUN line
   upload-dir: D:\soft\upcl\office 2\patchflow-v2\backend\uploads
 
-  cors:
-    allowed-origins: http://10.1.2.78:8082,http://localhost:5173,http://localhost:3000
+  cors: 
 
-  whatsapp:
-    url: ${WHATSAPP_API_URL:https://mediaapi.smsgupshup.com/GatewayAPI/rest?}
-    userid: ${WHATSAPP_USER_ID:2000251687}
-    password: ${WHATSAPP_PASSWORD:your_whatsapp_password_here}
+  whatsapp: 
 
-  sms:
-    metering-url: ${METERING_SERVICE_URL:http://10.1.2.60:8080/metering/SmsStack}
+  sms: 
 
 logging:
   level:
