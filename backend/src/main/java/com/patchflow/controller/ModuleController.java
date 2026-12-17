@@ -9,8 +9,10 @@ import com.patchflow.repository.ProjectRepository;
 import com.patchflow.repository.TaskRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,6 +30,8 @@ public class ModuleController {
     private final AppModuleRepository moduleRepository;
     private final ProjectRepository projectRepository;
     private final TaskRepository taskRepository;
+    private final com.patchflow.repository.UserRepository userRepository;
+    private final JdbcTemplate jdbcTemplate;
 
     private Project findOrCreateDefaultProject() {
         return projectRepository.findFirstBy().orElseGet(() ->
@@ -99,6 +103,7 @@ public class ModuleController {
     }
 
     @PostMapping
+    @Transactional
     public ResponseEntity<?> createModule(@RequestBody Map<String, String> body, HttpServletRequest req) {
         Auth.requireRole(req, "SUPER_ADMIN");
         String name = body.get("name");
@@ -112,6 +117,7 @@ public class ModuleController {
     }
 
     @PatchMapping("/{moduleId}")
+    @Transactional
     public ResponseEntity<?> updateModule(@PathVariable String moduleId, @RequestBody Map<String, Object> body, HttpServletRequest req) {
         Auth.requireRole(req, "SUPER_ADMIN");
         AppModule m = moduleRepository.findById(moduleId)
@@ -120,6 +126,65 @@ public class ModuleController {
         if (body.containsKey("description")) m.setDescription((String) body.get("description"));
         if (body.containsKey("isActive")) m.setActive((Boolean) body.get("isActive"));
         return ResponseEntity.ok(serialize(moduleRepository.save(m)));
+    }
+
+    @PutMapping("/{moduleId}/users")
+    @Transactional
+    public ResponseEntity<?> updateModuleUsers(@PathVariable String moduleId, @RequestBody Map<String, Object> body, HttpServletRequest req) {
+        User caller = Auth.require(req);
+        String callerRole = caller.getRole();
+        if (!"SUPER_ADMIN".equals(callerRole) && !"ADMIN".equals(callerRole) && !"MANAGER".equals(callerRole)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Forbidden"));
+        }
+        AppModule module = moduleRepository.findById(moduleId)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found"));
+        if (body == null || !body.containsKey("userIds")) {
+            return ResponseEntity.badRequest().body(Map.of("error", "userIds field is required"));
+        }
+        @SuppressWarnings("unchecked")
+        List<?> rawList = (List<?>) body.get("userIds");
+        if (rawList == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "userIds cannot be null"));
+        }
+        List<String> userIds = rawList.stream()
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+
+        List<User> targetUsers = userIds.isEmpty() ? Collections.emptyList() : userRepository.findAllById(userIds);
+
+        // Remove module from users who currently have it but are not in the new list
+        List<User> currentUsers = module.getUsers();
+        if (currentUsers != null) {
+            for (User u : new ArrayList<>(currentUsers)) {
+                if (!userIds.contains(u.getUserId())) {
+                    try {
+                        jdbcTemplate.update("DELETE FROM change_req_UserModules WHERE A = ? AND B = ?", moduleId, u.getUserId());
+                    } catch (DataAccessException ex) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                                "error", "Cannot remove user from module: database user lacks DELETE permission on change_req_UserModules."));
+                    }
+                }
+            }
+        }
+        // Add module to target users who do not already have it
+        for (User u : targetUsers) {
+            if (u.getModules().stream().noneMatch(m -> m.getModuleId().equals(moduleId))) {
+                if (u.getModules().size() >= 5) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "User " + u.getName() + " already has maximum 5 modules assigned."));
+                }
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM change_req_UserModules WHERE A = ? AND B = ?",
+                        Integer.class, moduleId, u.getUserId());
+                if (exists == null || exists == 0) {
+                    jdbcTemplate.update("INSERT INTO change_req_UserModules (A, B) VALUES (?, ?)", moduleId, u.getUserId());
+                }
+            }
+        }
+        return ResponseEntity.ok(serialize(moduleRepository.findById(moduleId).orElse(module)));
     }
 
     @DeleteMapping("/{moduleId}")

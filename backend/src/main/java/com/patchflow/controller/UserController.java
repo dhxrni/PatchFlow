@@ -13,8 +13,10 @@ import com.patchflow.repository.UserRepository;
 import com.patchflow.util.PhoneValidation;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -35,6 +37,7 @@ public class UserController {
     private final AuditLogRepository auditLogRepository;
     private final SessionRepository sessionRepository;
     private final BCryptPasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbcTemplate;
 
     private Map<String, Object> serializeUser(User u, boolean includeModules) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -84,22 +87,64 @@ public class UserController {
     public ResponseEntity<?> updateUserModules(@PathVariable String userId, @RequestBody Map<String, Object> body, HttpServletRequest req) {
         User caller = Auth.require(req);
         String callerRole = caller.getRole();
-        if (!"SUPER_ADMIN".equals(callerRole) && !"MANAGER".equals(callerRole)) {
+        if (!"SUPER_ADMIN".equals(callerRole) && !"ADMIN".equals(callerRole) && !"MANAGER".equals(callerRole)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Forbidden"));
         }
-        @SuppressWarnings("unchecked") List<String> moduleIds = (List<String>) body.get("moduleIds");
-        if (moduleIds == null || moduleIds.size() > 5) {
+        if (body == null || !body.containsKey("moduleIds")) {
+            return ResponseEntity.badRequest().body(Map.of("error", "moduleIds is required"));
+        }
+        @SuppressWarnings("unchecked")
+        List<?> rawList = (List<?>) body.get("moduleIds");
+        if (rawList == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "moduleIds cannot be null"));
+        }
+        List<String> moduleIds = rawList.stream()
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+
+        if (moduleIds.size() > 5) {
             return ResponseEntity.badRequest().body(Map.of("error", "A user can be assigned to a maximum of 5 modules."));
         }
-        User user = userRepository.findById(userId).orElseThrow();
-        List<AppModule> modules = moduleRepository.findAllById(moduleIds);
-        user.setModules(new ArrayList<>(modules));
-        userRepository.save(user);
+        User user = userRepository.findByIdWithModules(userId)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        Set<String> currentModuleIds = user.getModules().stream()
+                .map(AppModule::getModuleId)
+                .collect(Collectors.toSet());
+
+        for (String mid : moduleIds) {
+            if (!currentModuleIds.contains(mid)) {
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM change_req_UserModules WHERE A = ? AND B = ?",
+                        Integer.class, mid, userId);
+                if (exists == null || exists == 0) {
+                    jdbcTemplate.update("INSERT INTO change_req_UserModules (A, B) VALUES (?, ?)", mid, userId);
+                }
+            }
+        }
+        for (String mid : currentModuleIds) {
+            if (!moduleIds.contains(mid)) {
+                try {
+                    jdbcTemplate.update("DELETE FROM change_req_UserModules WHERE A = ? AND B = ?", mid, userId);
+                } catch (DataAccessException ex) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                            "error", "Cannot remove module assignment: database user lacks DELETE permission on change_req_UserModules."));
+                }
+            }
+        }
+
+        List<AppModule> modules = moduleIds.isEmpty() ? Collections.emptyList() : moduleRepository.findAllById(moduleIds);
         auditLogRepository.save(AuditLog.builder()
                 .changedBy(caller.getUserId()).targetUserId(userId)
                 .fieldChanged("modules").newValue(String.join(",", moduleIds))
                 .reason(body.getOrDefault("reason", "Admin updated user modules").toString()).build());
-        return ResponseEntity.ok(Map.of("success", true));
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "modules", modules.stream().map(m -> Map.of("id", m.getModuleId(), "name", m.getModuleName())).collect(Collectors.toList())
+        ));
     }
 
     @PutMapping("/{userId}/managers")
@@ -128,6 +173,7 @@ public class UserController {
     }
 
     @PostMapping("/{userId}/reset-password")
+    @Transactional
     public ResponseEntity<?> resetPassword(@PathVariable String userId, HttpServletRequest req) {
         User caller = Auth.requireRole(req, "SUPER_ADMIN");
         // Generate 16-byte hex temp password
@@ -135,9 +181,10 @@ public class UserController {
         new SecureRandom().nextBytes(bytes);
         String tempPassword = HexFormat.of().formatHex(bytes);
         String hash = passwordEncoder.encode(tempPassword);
-        User user = userRepository.findById(userId).orElseThrow();
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         user.setPasswordHash(hash);
-        userRepository.save(user);
+        userRepository.saveAndFlush(user);
         sessionRepository.deleteAllByUserId(userId);
         auditLogRepository.save(AuditLog.builder()
                 .changedBy(caller.getUserId()).targetUserId(userId)

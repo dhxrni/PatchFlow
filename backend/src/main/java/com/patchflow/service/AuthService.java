@@ -1,8 +1,10 @@
 package com.patchflow.service;
 
+import com.patchflow.entity.AuditLog;
 import com.patchflow.entity.Session;
 import com.patchflow.entity.User;
 import com.patchflow.filter.AuthTokenFilter;
+import com.patchflow.repository.AuditLogRepository;
 import com.patchflow.repository.SessionRepository;
 import com.patchflow.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -25,11 +27,13 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final SessionRepository sessionRepository;
+    private final AuditLogRepository auditLogRepository;
     private final BCryptPasswordEncoder passwordEncoder;
 
     @Transactional
     public Map<String, Object> login(String username, String password) {
-        User user = userRepository.findByUsername(username)
+        String trimmedUsername = username != null ? username.trim() : "";
+        User user = userRepository.findByUsername(trimmedUsername)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
 
         if (!user.isActive()) {
@@ -81,6 +85,11 @@ public class AuthService {
                 .build();
         sessionRepository.save(session);
 
+        boolean mustChangePassword = auditLogRepository
+                .findTopByTargetUserIdAndFieldChangedOrderByChangedAtDesc(user.getUserId(), "password")
+                .map(log -> "Admin reset user password".equals(log.getReason()))
+                .orElse(false);
+
         Map<String, Object> userMap = new HashMap<>();
         userMap.put("userId", user.getUserId());
         userMap.put("username", user.getUsername());
@@ -89,6 +98,7 @@ public class AuthService {
         userMap.put("designation", user.getDesignation());
         userMap.put("email", user.getEmail());
         userMap.put("phone", user.getPhone());
+        userMap.put("mustChangePassword", mustChangePassword);
 
         Map<String, Object> result = new HashMap<>();
         result.put("user", userMap);

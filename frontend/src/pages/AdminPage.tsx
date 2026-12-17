@@ -3,7 +3,7 @@ import {
   Users, Layers, Plus, Pencil, Trash2, Save, X,
   RefreshCcw, KeyRound, UserCheck, UserX, ChevronDown,
   CheckCircle, AlertCircle, Shield, ClipboardList,
-  Phone, ThumbsUp, ThumbsDown, Clock, Ban
+  Phone, ThumbsUp, ThumbsDown, Clock, Ban, Eye, EyeOff
 } from 'lucide-react';
 import {
   getUsers, createUser, updateUser, deleteUser,
@@ -17,6 +17,7 @@ import {
 } from '../api/accountRequests';
 import type { AccountRequest } from '../api/accountRequests';
 import { useAuthStore } from '../store/authStore';
+import { usePasswordPeek } from '../hooks/usePasswordPeek';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -113,16 +114,21 @@ const labelCls = 'block text-xs text-gray-400 mb-1';
 // ─── Create User Modal ───────────────────────────────────────────────────────
 
 function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const [form, setForm] = useState({ username: '', password: '', name: '', role: 'DEVELOPER', designation: '' });
+  const [form, setForm] = useState({ username: '', password: '', name: '', role: 'DEVELOPER', designation: '', phone: '' });
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const { visible: showPwd, reveal: revealPwd } = usePasswordPeek();
+  const { visible: showConfirm, reveal: revealConfirm } = usePasswordPeek();
 
   const handle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.username || !form.password || !form.name) { setError('Username, password, and name are required.'); return; }
+    if (form.password !== confirmPassword) { setError('Passwords do not match.'); return; }
+    if (form.phone.trim() && !/^\d{10}$/.test(form.phone.trim())) { setError('Phone number must be exactly 10 digits.'); return; }
     setSaving(true);
     try {
-      await createUser({ ...form, designation: form.designation || undefined });
+      await createUser({ username: form.username, password: form.password, name: form.name, role: form.role, designation: form.designation || undefined, phone: form.phone.trim() || undefined });
       onCreated();
       onClose();
     } catch (err: any) {
@@ -144,7 +150,41 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
           </div>
           <div>
             <label className={labelCls}>Password *</label>
-            <input className={inputCls} type="password" placeholder="••••••••" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} />
+            <div className="relative">
+              <input
+                className={`${inputCls} pr-10`}
+                type={showPwd ? 'text' : 'password'}
+                placeholder="••••••••"
+                value={form.password}
+                onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
+              />
+              <button
+                type="button"
+                onClick={revealPwd}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
+              >
+                {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+          </div>
+          <div>
+            <label className={labelCls}>Confirm Password *</label>
+            <div className="relative">
+              <input
+                className={`${inputCls} pr-10 ${confirmPassword && form.password !== confirmPassword ? 'border-red-500/60 focus:border-red-500' : ''}`}
+                type={showConfirm ? 'text' : 'password'}
+                placeholder="••••••••"
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={revealConfirm}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
+              >
+                {showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </div>
           <div>
             <label className={labelCls}>Role</label>
@@ -152,11 +192,24 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
               {['SUPER_ADMIN', 'MANAGER', 'DEVELOPER', 'TESTER', 'VERIFIER', 'DEPLOYER', 'CLIENT'].map(r => <option key={r} value={r}>{r}</option>)}
             </select>
           </div>
-          <div className="col-span-2">
+          <div>
             <label className={labelCls}>Designation (optional)</label>
             <input className={inputCls} placeholder="e.g. Senior Developer" value={form.designation} onChange={e => setForm(f => ({ ...f, designation: e.target.value }))} />
           </div>
+          <div>
+            <label className={labelCls}>Phone Number (optional)</label>
+            <input
+              className={inputCls}
+              type="tel"
+              placeholder="10-digit phone number"
+              value={form.phone}
+              onChange={e => setForm(f => ({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+            />
+          </div>
         </div>
+        {confirmPassword && form.password !== confirmPassword && (
+          <p className="text-xs text-red-400 -mt-2">Passwords do not match</p>
+        )}
         {error && <p className="text-xs text-red-400">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-gray-700 text-sm text-gray-400 hover:bg-gray-800 transition">Cancel</button>
@@ -176,14 +229,17 @@ function EditUserModal({ user, modules, onClose, onSaved }: {
 }) {
   const currentUser = useAuthStore(state => state.user);
   const [tab, setTab] = useState<'details' | 'modules'>('details');
-  const [form, setForm] = useState({ name: user.name, username: user.username, role: user.role, designation: user.designation || '' });
-  const [selectedModules, setSelectedModules] = useState<string[]>(user.modules?.map(m => m.id) || []);
+  const [form, setForm] = useState({ name: user.name, username: user.username, role: user.role, designation: user.designation || '', phone: user.phone || '' });
+  const [selectedModules, setSelectedModules] = useState<string[]>(
+    user.modules?.map((m: any) => m.id || m.moduleId).filter(Boolean) || []
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [tempPwd, setTempPwd] = useState('');
 
   const saveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.phone.trim() && !/^\d{10}$/.test(form.phone.trim())) { setError('Phone number must be exactly 10 digits.'); return; }
     setSaving(true); setError('');
     try {
       await updateUser(user.userId, {
@@ -191,6 +247,7 @@ function EditUserModal({ user, modules, onClose, onSaved }: {
         username: form.username !== user.username ? form.username : undefined,
         role: form.role !== user.role ? form.role : undefined,
         designation: form.designation !== (user.designation || '') ? (form.designation || undefined) : undefined,
+        phone: form.phone !== (user.phone || '') ? (form.phone.trim() || undefined) : undefined,
       });
       onSaved();
       onClose();
@@ -254,11 +311,30 @@ function EditUserModal({ user, modules, onClose, onSaved }: {
               <label className={labelCls}>Designation</label>
               <input className={inputCls} placeholder="e.g. Senior Developer" value={form.designation} onChange={e => setForm(f => ({ ...f, designation: e.target.value }))} />
             </div>
+            <div>
+              <label className={labelCls}>Phone Number</label>
+              <input
+                className={inputCls}
+                type="tel"
+                placeholder="10-digit phone number"
+                value={form.phone}
+                onChange={e => setForm(f => ({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+              />
+            </div>
           </div>
           {error && <p className="text-xs text-red-400">{error}</p>}
           {tempPwd && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
-              Temporary password: <span className="font-mono font-bold">{tempPwd}</span> — share this with the user.
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300 flex items-center justify-between gap-3">
+              <div>
+                One-time temporary password: <span className="font-mono font-bold select-all">{tempPwd}</span> — user will be required to change it immediately after login.
+              </div>
+              <button
+                type="button"
+                onClick={() => navigator.clipboard?.writeText(tempPwd)}
+                className="shrink-0 px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 transition font-semibold"
+              >
+                Copy
+              </button>
             </div>
           )}
           <div className="flex justify-between items-center pt-1">
@@ -369,16 +445,10 @@ function UsersTab({ push }: { push: (type: 'success' | 'error', message: string)
     setLoading(true);
     try {
       const [usersRes, modulesRes] = await Promise.all([
-        getUsers(undefined, true),
+        getUsers(undefined, true, true),
         getModules(false),
       ]);
-      // Also fetch inactive users by making a second request with includeInactive=true
-      const inactiveRes = await import('../api/users').then(m => m.getAllUsers());
-      // Merge: deduplicate by userId
-      const allMap = new Map<string, User>();
-      usersRes.forEach(u => allMap.set(u.userId, u));
-      inactiveRes.forEach(u => allMap.set(u.userId, u));
-      setUsers(Array.from(allMap.values()).sort((a, b) => a.name.localeCompare(b.name)));
+      setUsers(usersRes.sort((a, b) => a.name.localeCompare(b.name)));
       setModules(modulesRes);
     } catch {
       push('error', 'Failed to load users.');
@@ -484,7 +554,7 @@ function UsersTab({ push }: { push: (type: 'success' | 'error', message: string)
                     {(u.modules || []).length === 0
                       ? <span className="text-gray-600 text-xs">None</span>
                       : u.modules!.map(m => (
-                        <span key={m.id} className="rounded-full bg-gray-800 border border-gray-700 px-2 py-0.5 text-xs text-gray-300">{m.name}</span>
+                        <span key={m.id || (m as any).moduleId} className="rounded-full bg-gray-800 border border-gray-700 px-2 py-0.5 text-xs text-gray-300">{m.name}</span>
                       ))
                     }
                   </div>

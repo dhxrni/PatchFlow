@@ -19,7 +19,7 @@ export default function ModuleAssignmentsPage() {
     setLoading(true);
     try {
       const [usersRes, modulesRes] = await Promise.all([
-        getUsers(undefined, true),
+        getUsers(undefined, true, true),
         getModules(false),
       ]);
       setUsers(usersRes);
@@ -47,17 +47,16 @@ export default function ModuleAssignmentsPage() {
   }, [filter, users]);
 
   const openEdit = (user: User) => {
-    setSelectedUserId(user.id);
-    setSelectedModules(user.modules?.map((module) => module.id) || []);
-  };
-
-  const handleModuleChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const options = Array.from(event.target.selectedOptions).map((option) => option.value);
-    setSelectedModules(options);
+    setSelectedUserId(user.userId || user.id);
+    setSelectedModules(user.modules?.map((module: any) => module.id || module.moduleId).filter(Boolean) || []);
   };
 
   const saveAssignment = async () => {
     if (!selectedUserId) return;
+    if (selectedModules.length > 5) {
+      setError('A user can be assigned to a maximum of 5 modules.');
+      return;
+    }
     setSaving(true);
     try {
       await updateUserModules(selectedUserId, selectedModules);
@@ -156,19 +155,42 @@ export default function ModuleAssignmentsPage() {
           {selectedUserId ? (
             <div className="space-y-4 mt-4">
               <div>
-                <label className="block text-sm text-gray-300">Modules</label>
-                <select
-                  multiple
-                  value={selectedModules}
-                  onChange={handleModuleChange}
-                  className="mt-2 h-56 w-full rounded-3xl border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white outline-none focus:border-primary-500"
-                >
-                  {modules.map((module) => (
-                    <option key={module.id} value={module.id}>
-                      {module.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex justify-between items-center mb-2">
+                  <label className="block text-sm text-gray-300 font-medium">Select Modules</label>
+                  <span className="text-xs text-gray-400">{selectedModules.length} / 5 selected</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1 p-1">
+                  {modules.filter(m => m.isActive !== false).map((module) => {
+                    const isSelected = selectedModules.includes(module.id);
+                    return (
+                      <label
+                        key={module.id}
+                        className={`flex items-center gap-2.5 px-3 py-2.5 rounded-2xl border cursor-pointer transition text-sm select-none
+                          ${isSelected
+                            ? 'border-primary-500/50 bg-primary-500/15 text-white'
+                            : 'border-gray-700 bg-gray-900 text-gray-300 hover:border-gray-600'
+                          }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="hidden"
+                          checked={isSelected}
+                          onChange={() => {
+                            setSelectedModules(prev =>
+                              prev.includes(module.id)
+                                ? prev.filter(id => id !== module.id)
+                                : (prev.length < 5 ? [...prev, module.id] : prev)
+                            );
+                          }}
+                        />
+                        <div className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${isSelected ? 'bg-primary-500 border-primary-500' : 'border-gray-600 bg-gray-800'}`}>
+                          {isSelected && <div className="w-2 h-2 rounded-sm bg-white" />}
+                        </div>
+                        <span className="font-medium truncate">{module.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
                 <button

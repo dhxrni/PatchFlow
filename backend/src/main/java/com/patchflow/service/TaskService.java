@@ -11,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.beans.factory.annotation.Value;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -31,7 +32,7 @@ public class TaskService {
     private final WhatsAppSenderService whatsAppSenderService;
     private final EntityManager entityManager;
 
-    @Value("${app.upload-dir:C:/PatchFlow/uploads}")
+    @Value("${app.upload-dir:D:/soft/upcl/office 2/patchflow-v2/backend/uploads}")
     private String uploadDir;
 
     // ── Constants ────────────────────────────────────────────────────────────
@@ -52,7 +53,9 @@ public class TaskService {
         ALLOWED_TRANSITIONS.put("RETURNED_TO_DEVELOPER", List.of("IN_DEVELOPMENT"));
         ALLOWED_TRANSITIONS.put("DELAYED", List.of("IN_DEVELOPMENT"));
         ALLOWED_TRANSITIONS.put("ON_HOLD", List.of("IN_DEVELOPMENT", "ASSIGNED", "TESTING", "MANAGER_REVIEW", "DEPLOYMENT"));
-        ALLOWED_TRANSITIONS.put("COMPLETED", List.of());
+        ALLOWED_TRANSITIONS.put("COMPLETED", List.of("ACKNOWLEDGED", "PENDING_CLIENT_ACK"));
+        ALLOWED_TRANSITIONS.put("PENDING_CLIENT_ACK", List.of("ACKNOWLEDGED"));
+        ALLOWED_TRANSITIONS.put("ACKNOWLEDGED", List.of());
         ALLOWED_TRANSITIONS.put("REJECTED", List.of());
         ALLOWED_TRANSITIONS.put("CANCELLED", List.of());
     }
@@ -190,8 +193,18 @@ public class TaskService {
             }
             case "FINAL_TESTING_OF_PATCH" -> {
                 // Owner: Assigned TESTER OR Assigned VERIFIER
-                authorized = ("TESTER".equals(actor.getRole()) && isTaskTester) || 
+                authorized = ("TESTER".equals(actor.getRole()) && isTaskTester) ||
                         ("VERIFIER".equals(actor.getRole()) && isTaskVerifier);
+            }
+            case "COMPLETED" -> {
+                // Owner: assigned MANAGER only (either closes directly to ACKNOWLEDGED,
+                // or forwards to PENDING_CLIENT_ACK for the client to close)
+                authorized = "MANAGER".equals(actor.getRole()) && isTaskManager;
+            }
+            case "PENDING_CLIENT_ACK" -> {
+                // Owner: the task's CLIENT
+                authorized = "CLIENT".equals(actor.getRole()) &&
+                        (actorId.equals(task.getClientId()) || actorId.equals(task.getAuthorId()));
             }
             case "ON_HOLD" -> {
                 // Look up what status the patch was in before it went ON_HOLD
@@ -262,6 +275,10 @@ public class TaskService {
         m.put("dateEnded", task.getDateEnded());
         m.put("rollbackPlan", task.getRollbackPlan());
         m.put("deploymentTarget", task.getDeploymentTarget());
+        m.put("acknowledgedBy", task.getAcknowledgedBy());
+        m.put("acknowledgedAt", task.getAcknowledgedAt());
+        m.put("managerAcknowledgedBy", task.getManagerAcknowledgedBy());
+        m.put("managerAcknowledgedAt", task.getManagerAcknowledgedAt());
         m.put("author", normalizeUser(task.getAuthor()));
         m.put("client", normalizeUser(task.getClient()));
         m.put("deployer", normalizeUser(task.getDeployer()));
@@ -300,7 +317,9 @@ public class TaskService {
             }).collect(Collectors.toList()));
         }
         if (task.getAttachments() != null) {
-            m.put("attachments", task.getAttachments().stream().map(a -> {
+            m.put("attachments", task.getAttachments().stream()
+                    .filter(a -> a.getFileUrl() == null || !a.getFileUrl().startsWith("__DELETED__:"))
+                    .map(a -> {
                 Map<String, Object> am = new LinkedHashMap<>();
                 am.put("id", a.getId());
                 am.put("taskId", a.getTaskId());
@@ -493,6 +512,62 @@ public class TaskService {
         return tasks.stream().map(this::normalizeTask).collect(Collectors.toList());
     }
 
+    // ── getReportTasks ───────────────────────────────────────────────────────
+    // Detailed task list for the Reports page: same role-based visibility as
+    // getTasks() (hasReadAccess), plus the report page's own filter set.
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getReportTasks(String role, String userId, String view,
+            String startDate, String endDate, String moduleId, String clientId,
+            String managerId, String developerId, String verifierId, String status) {
+        taskRepository.findAllActiveWithDevelopers();
+        taskRepository.findAllActiveWithVerifiers();
+        taskRepository.findAllActiveWithTesters();
+        taskRepository.findAllActiveWithDeployers();
+        List<Task> tasks = taskRepository.findAllActiveWithRelations().stream()
+                .filter(t -> hasReadAccess(t, role, userId))
+                .collect(Collectors.toList());
+
+        Instant rangeStart = null;
+        Instant rangeEnd = null;
+        if ("custom".equals(view)) {
+            if (startDate != null && !startDate.isBlank()) rangeStart = Instant.parse(startDate + "T00:00:00Z");
+            if (endDate != null && !endDate.isBlank()) rangeEnd = Instant.parse(endDate + "T23:59:59Z");
+        } else if ("monthly".equals(view)) {
+            rangeStart = Instant.now().minus(Duration.ofDays(30));
+        } else if ("weekly".equals(view)) {
+            rangeStart = Instant.now().minus(Duration.ofDays(7));
+        }
+        if (rangeStart != null) {
+            Instant finalStart = rangeStart;
+            tasks = tasks.stream().filter(t -> t.getDateGiven() != null && !t.getDateGiven().isBefore(finalStart)).collect(Collectors.toList());
+        }
+        if (rangeEnd != null) {
+            Instant finalEnd = rangeEnd;
+            tasks = tasks.stream().filter(t -> t.getDateGiven() != null && !t.getDateGiven().isAfter(finalEnd)).collect(Collectors.toList());
+        }
+        if (moduleId != null && !moduleId.isBlank()) {
+            tasks = tasks.stream().filter(t -> moduleId.equals(t.getModuleId())).collect(Collectors.toList());
+        }
+        if (clientId != null && !clientId.isBlank()) {
+            tasks = tasks.stream().filter(t -> clientId.equals(t.getClientId())).collect(Collectors.toList());
+        }
+        if (managerId != null && !managerId.isBlank()) {
+            tasks = tasks.stream().filter(t -> t.getManagers().stream().anyMatch(m -> managerId.equals(m.getUserId()))).collect(Collectors.toList());
+        }
+        if (developerId != null && !developerId.isBlank()) {
+            tasks = tasks.stream().filter(t -> t.getDevelopers().stream().anyMatch(d -> developerId.equals(d.getUserId()))).collect(Collectors.toList());
+        }
+        if (verifierId != null && !verifierId.isBlank()) {
+            tasks = tasks.stream().filter(t -> t.getVerifiers().stream().anyMatch(v -> verifierId.equals(v.getUserId()))).collect(Collectors.toList());
+        }
+        if (status != null && !status.isBlank()) {
+            tasks = tasks.stream().filter(t -> status.equalsIgnoreCase(t.getStatus())).collect(Collectors.toList());
+        }
+
+        return tasks.stream().map(this::normalizeTask).collect(Collectors.toList());
+    }
+
     private boolean hasReadAccess(Task task, String role, String userId) {
         if (isAdmin(role) || "MANAGER".equals(role) || "VIEWER".equals(role))
             return true;
@@ -622,8 +697,21 @@ public class TaskService {
             task.setDateStarted(Instant.now());
         if (List.of("COMPLETED", "REJECTED", "CANCELLED").contains(newStatus))
             task.setDateEnded(Instant.now());
-        else if (!List.of("COMPLETED", "REJECTED", "CANCELLED").contains(newStatus))
+        else if (!List.of("COMPLETED", "REJECTED", "CANCELLED", "ACKNOWLEDGED", "PENDING_CLIENT_ACK").contains(newStatus))
             task.setDateEnded(null);
+        if ("ACKNOWLEDGED".equals(newStatus)) {
+            task.setAcknowledgedBy(actorId);
+            task.setAcknowledgedAt(Instant.now());
+            if ("COMPLETED".equals(previousStatus)) {
+                // Direct manager close — no client step happened, so the manager's
+                // action and the final close are the same event.
+                task.setManagerAcknowledgedBy(actorId);
+                task.setManagerAcknowledgedAt(Instant.now());
+            }
+        } else if ("PENDING_CLIENT_ACK".equals(newStatus)) {
+            task.setManagerAcknowledgedBy(actorId);
+            task.setManagerAcknowledgedAt(Instant.now());
+        }
         taskRepository.save(task);
 
         statusHistoryRepository.save(StatusHistory.builder()
@@ -711,6 +799,20 @@ public class TaskService {
                                 "Your patch request \"" + task.getTitle() + "\" has been verified and completed.");
                     }
                 }
+                case "ACKNOWLEDGED" -> {
+                    String msg = "Task \"" + task.getTitle() + "\" has been acknowledged as complete.";
+                    task.getManagers().forEach(m -> triggerNotifications(m, "TASK_ACKNOWLEDGED", msg));
+                    if (task.getClient() != null) {
+                        triggerNotifications(task.getClient(), "TASK_ACKNOWLEDGED",
+                                "Your patch request \"" + task.getTitle() + "\" has been acknowledged as complete.");
+                    }
+                }
+                case "PENDING_CLIENT_ACK" -> {
+                    if (task.getClient() != null) {
+                        triggerNotifications(task.getClient(), "TASK_PENDING_CLIENT_ACK",
+                                "Your patch request \"" + task.getTitle() + "\" is awaiting your acknowledgement.");
+                    }
+                }
                 case "DELAYED" -> {
                     String msg = "Task \"" + task.getTitle() + "\" has been delayed.";
                     task.getManagers().forEach(m -> triggerNotifications(m, "TASK_DELAYED", msg));
@@ -789,12 +891,16 @@ public class TaskService {
 
     @Transactional
     public Map<String, Object> addComment(String taskId, String actorId, String content, Object files) {
+        System.out.println("[DEBUG TaskService] Entering addComment for taskId: " + taskId + " actorId: " + actorId);
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Task not found"));
+        System.out.println("[DEBUG TaskService] Task found: " + task.getTitle() + " Status: " + task.getStatus() + " Lifecycle: " + task.getLifecycleStatus());
         if (task.getLifecycleStatus() >= 100)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot comment on a soft deleted patch");
         User actor = getActor(actorId);
+        System.out.println("[DEBUG TaskService] Actor found: " + actor.getUsername() + " Role: " + actor.getRole());
         if ("VIEWER".equals(actor.getRole()) || "UPCL_VIEWER".equals(actor.getRole())) {
+            System.out.println("[DEBUG TaskService] Actor is VIEWER/UPCL_VIEWER! Throwing 403!");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Forbidden: Viewers cannot add comments");
         }
 
@@ -805,6 +911,7 @@ public class TaskService {
                 .authorName(actor.getName()).authorRole(actor.getRole())
                 .files(fileList != null ? fileList : List.of()).build();
         task.getComments().add(comment);
+        System.out.println("[DEBUG TaskService] Comment added to entity");
 
         statusHistoryRepository.save(StatusHistory.builder()
                 .taskId(taskId).previousStatus(task.getStatus()).newStatus(task.getStatus())
@@ -817,6 +924,7 @@ public class TaskService {
                 .newValue(content.trim()).reason("Comment added").build());
 
         taskRepository.save(task);
+        System.out.println("[DEBUG TaskService] Task saved successfully");
 
         // Trigger notifications if commenter is a manager or admin
         boolean isManager = "MANAGER".equals(actor.getRole()) || "ADMIN".equals(actor.getRole())
@@ -836,7 +944,10 @@ public class TaskService {
             });
         }
 
-        return getTaskById(taskId);
+        System.out.println("[DEBUG TaskService] Calling getTaskById...");
+        Map<String, Object> result = getTaskById(taskId);
+        System.out.println("[DEBUG TaskService] getTaskById returned successfully");
+        return result;
     }
 
     // ── softDelete / restore ─────────────────────────────────────────────────
@@ -1207,7 +1318,9 @@ public class TaskService {
         if (dotIdx > 0) {
             extension = originalFilename.substring(dotIdx);
         }
-        String baseName = dotIdx > 0 ? originalFilename.substring(0, dotIdx) : originalFilename;
+        String baseName = (dotIdx > 0 ? originalFilename.substring(0, dotIdx) : originalFilename)
+                .replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (baseName.isBlank()) baseName = "file";
         String uniqueName = baseName + "_" + System.currentTimeMillis() + extension;
 
         java.io.File destFile = new java.io.File(rootDir, uniqueName);
@@ -1240,6 +1353,58 @@ public class TaskService {
                 .fieldChanged("Task Attachment")
                 .newValue(originalFilename)
                 .reason("File uploaded to client folder: " + folderName)
+                .build());
+
+        return getTaskById(taskId);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteAttachment(String taskId, String attachmentId, String userId, String userRole) {
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Task not found"));
+        if (task.getLifecycleStatus() >= 100)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot delete attachment from a soft deleted patch");
+
+        TaskAttachment attachment = task.getAttachments().stream()
+                .filter(a -> a.getId().equals(attachmentId))
+                .filter(a -> a.getFileUrl() == null || !a.getFileUrl().startsWith("__DELETED__:"))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Attachment not found"));
+
+        boolean isUploader = userId != null && userId.equals(attachment.getUploaderId());
+        boolean isSuperAdmin = "SUPER_ADMIN".equals(userRole);
+        if (!isUploader && !isSuperAdmin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the uploader or a Super Admin can delete this attachment");
+        }
+
+        String originalUrl = attachment.getFileUrl();
+        try {
+            if (originalUrl != null && originalUrl.startsWith("/uploads/")) {
+                String relativePath = originalUrl.substring("/uploads/".length());
+                java.io.File physicalFile = new java.io.File(uploadDir, relativePath);
+                if (physicalFile.exists()) {
+                    physicalFile.delete();
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to delete physical attachment file: " + e.getMessage());
+        }
+
+        // Soft-delete via UPDATE (DB user has no DELETE privilege under No-DELETE policy)
+        String deletedUrl = "__DELETED__:" + (originalUrl != null ? originalUrl : "");
+        entityManager.createNativeQuery("UPDATE change_req_TaskAttachment SET fileUrl = :deletedUrl WHERE id = :id")
+                .setParameter("deletedUrl", deletedUrl)
+                .setParameter("id", attachmentId)
+                .executeUpdate();
+        entityManager.flush();
+        entityManager.clear();
+
+        auditLogRepository.save(AuditLog.builder()
+                .taskId(taskId)
+                .changedBy(userId)
+                .fieldChanged("Task Attachment Deleted")
+                .oldValue(attachment.getFileName())
+                .reason("Attachment deleted by " + (isSuperAdmin ? "Super Admin" : "uploader"))
                 .build());
 
         return getTaskById(taskId);

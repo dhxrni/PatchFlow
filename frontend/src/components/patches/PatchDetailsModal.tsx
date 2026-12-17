@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { X, Clock, MessageSquare, CalendarDays, CheckCircle2, Trash2, RotateCcw, Users, Paperclip, FileText, File } from 'lucide-react';
+import { X, Clock, MessageSquare, CalendarDays, CheckCircle2, Trash2, RotateCcw, Users, Paperclip, FileText, File, Eye, Download, UploadCloud, RefreshCw, Loader2 } from 'lucide-react';
 import type { Task, TaskUser } from '../../api/tasks';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../api/client';
-import { updateTaskDetails } from '../../api/tasks';
+import { updateTaskDetails, deleteTaskAttachment } from '../../api/tasks';
 import { updateUserModules } from '../../api/users';
+import { FilePreviewModal } from '../FilePreviewModal';
+import SearchableUserSelector from '../SearchableUserSelector';
 
 function getUserDisplayName(user?: TaskUser | null): string {
   if (!user) return 'Unknown';
@@ -24,15 +26,59 @@ function getUserInitial(user?: TaskUser | null): string {
   return '?';
 }
 
+function formatTimelineDate(dateStr: string | Date): string {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return String(dateStr);
+  const day = d.getDate();
+  const month = d.toLocaleString('en-US', { month: 'short' });
+  const year = d.getFullYear();
+  let hours = d.getHours();
+  const minutes = d.getMinutes().toString().padStart(2, '0');
+  const ampm = hours >= 12 ? 'PM' : 'AM';
+  hours = hours % 12;
+  hours = hours ? hours : 12;
+  return `${day} ${month} ${year} • ${hours}:${minutes} ${ampm}`;
+}
+
 const getFileUrl = (url: string): string => {
   if (!url) return '';
-  const base = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5001/api' : '/api')).replace('/api', '');
-  return `${base}${url}`;
+  if (url.startsWith('http://') || url.startsWith('https://')) {
+    return url;
+  }
+  const envApi = import.meta.env.VITE_API_URL;
+  if (envApi) {
+    const base = envApi.endsWith('/api') ? envApi.slice(0, -4) : envApi.replace(/\/api\/?$/, '');
+    return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
+  }
+  if (import.meta.env.DEV) {
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+    return `http://${hostname}:5001${url.startsWith('/') ? '' : '/'}${url}`;
+  }
+  return url;
 };
 
 const getClientDeadline = (description: string) => {
   const match = description?.match(/\[CLIENT_DEADLINE:\s*([^\]]+)\]/);
   return match ? match[1] : null;
+};
+
+const getDescriptionType = (description: string) => {
+  const match = description?.match(/\[TYPE:\s*([^\]]+)\]/);
+  return match ? match[1] : null;
+};
+
+/** Strip all bracket tags (CHANGE_ID/TYPE/CLIENT_PHONE/CLIENT_DEADLINE) and unwrap
+ *  [DESC: ...] down to its plain text, leaving just the human-readable description. */
+const getDescriptionText = (description: string) => {
+  if (!description) return '';
+  return description
+    .replace(/\[CHANGE_ID:\s*[^\]]+\]/g, '')
+    .replace(/\[TYPE:\s*[^\]]+\]/g, '')
+    .replace(/\[DESC:\s*([^\]]+)\]/, '$1')
+    .replace(/\[CLIENT_PHONE:\s*[^\]]+\]/g, '')
+    .replace(/\[CLIENT_DEADLINE:\s*[^\]]+\]/g, '')
+    .trim();
 };
 
 interface PatchDetailsModalProps {
@@ -55,6 +101,8 @@ const STATUSES = [
   { value: 'DEPLOYMENT', label: 'Deployment' },
   { value: 'FINAL_TESTING_OF_PATCH', label: 'Final Testing of Patch' },
   { value: 'COMPLETED', label: 'Completed' },
+  { value: 'PENDING_CLIENT_ACK', label: 'Pending Client Acknowledgement' },
+  { value: 'ACKNOWLEDGED', label: 'Acknowledged' },
   // Legacy / exception statuses
   { value: 'RETURNED_TO_DEVELOPER', label: 'Returned to Developer' },
   { value: 'REJECTED', label: 'Rejected' },
@@ -76,7 +124,9 @@ const NEXT_STATUSES: Record<string, string[]> = {
   RETURNED_TO_DEVELOPER: ['IN_DEVELOPMENT'],
   DELAYED: ['IN_DEVELOPMENT'],
   ON_HOLD: ['IN_DEVELOPMENT', 'ASSIGNED', 'TESTING', 'MANAGER_REVIEW', 'DEPLOYMENT'],
-  COMPLETED: [],
+  COMPLETED: ['ACKNOWLEDGED', 'PENDING_CLIENT_ACK'],
+  PENDING_CLIENT_ACK: ['ACKNOWLEDGED'],
+  ACKNOWLEDGED: [],
   REJECTED: [],
   CANCELLED: [],
 };
@@ -86,6 +136,7 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
   const [commentText, setCommentText] = useState('');
   const [commentFiles, setCommentFiles] = useState<string[]>([]);
   const [error, setError] = useState('');
+  const [commentError, setCommentError] = useState('');
   const currentUser = useAuthStore((state) => state.user);
 
   // User assignments editing states (for Manager / Admin)
@@ -122,7 +173,76 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
   const [editDescription, setEditDescription] = useState('');
   const [editModuleId, setEditModuleId] = useState('');
   const [editManagerId, setEditManagerId] = useState('');
+  const [editClientDeadline, setEditClientDeadline] = useState('');
   const [modulesList, setModulesList] = useState<any[]>([]);
+
+  // Attachment preview & multi-file staging states
+  const [previewFile, setPreviewFile] = useState<{
+    fileName: string;
+    fileUrl: string;
+    fileType?: string;
+    size?: number;
+    createdAt?: string;
+    uploaderName?: string;
+  } | null>(null);
+  const [stagedAttachments, setStagedAttachments] = useState<File[]>([]);
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState<string | null>(null);
+
+  const handleDeleteAttachment = async (attachmentId: string) => {
+    if (!window.confirm('Are you sure you want to delete this attachment? This action cannot be undone.')) return;
+    setDeletingAttachmentId(attachmentId);
+    setError('');
+    try {
+      const updatedTask = await deleteTaskAttachment(task.id, attachmentId);
+      if (onUpdated) onUpdated(updatedTask);
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Failed to delete attachment.');
+    } finally {
+      setDeletingAttachmentId(null);
+    }
+  };
+
+  const handleConfirmUploadStagedFiles = async () => {
+    if (stagedAttachments.length === 0) return;
+    setUpdating(true);
+    setError('');
+    try {
+      let currentTaskRes: any = null;
+      for (const file of stagedAttachments) {
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await api.post(`/tasks/${task.id}/attachments`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        currentTaskRes = res.data;
+      }
+      setStagedAttachments([]);
+      if (onUpdated && currentTaskRes) {
+        onUpdated(currentTaskRes);
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Failed to upload attachments.');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleDownloadAttachment = async (fileUrl: string, fileName: string) => {
+    try {
+      const response = await fetch(fileUrl);
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(blobUrl);
+    } catch {
+      window.open(fileUrl, '_blank');
+    }
+  };
 
   const isDeleted = task.lifecycleStatus === 100;
   const canManageLifecycle = currentUser?.role === 'SUPER_ADMIN';
@@ -248,6 +368,7 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
     setEditDescription(task.description || '');
     setEditModuleId(task.moduleId || task.module?.id || '');
     setEditManagerId(task.managerId || '');
+    setEditClientDeadline(getClientDeadline(task.description) || '');
   }, [task]);
 
   // Bug 3 fix: Auto-open assignment panel when manager/admin opens an ASSIGNED
@@ -293,6 +414,8 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
       reason = 'Submitted for manager review';
     } else if (newStatus === 'ASSIGNED') {
       reason = 'Approved and assigned resources';
+    } else if (newStatus === 'PENDING_CLIENT_ACK') {
+      reason = 'Forwarded to client for acknowledgement';
     } else {
       const promptVal = window.prompt(`Please enter a reason for moving this patch to ${newStatus}:`);
       if (promptVal === null) return; // User canceled
@@ -311,17 +434,19 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
     }
   };
 
+
+
   const handleCommentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim()) return;
     setUpdating(true);
-    setError('');
+    setCommentError('');
     try {
       await onCommentAdded(task.id, commentText.trim(), commentFiles);
       setCommentText('');
       setCommentFiles([]);
     } catch (err: any) {
-      setError(err?.response?.data?.error || 'Failed to add comment.');
+      setCommentError(err?.response?.data?.error || 'Failed to add comment.');
     } finally {
       setUpdating(false);
     }
@@ -355,7 +480,7 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
     setError('');
     try {
       // Auto-map selected users to the module if they do not belong to it
-    const allSelectedIds = [...selectedManagerIds, ...selectedDevIds, ...selectedTesterIds, ...selectedVerIds, ...selectedDeployerIds];
+      const allSelectedIds = [...selectedManagerIds, ...selectedDevIds, ...selectedTesterIds, ...selectedVerIds, ...selectedDeployerIds];
       const usersToMap = usersList.filter(
         (u) => allSelectedIds.includes(u.id || u.userId || '') &&
           task.moduleId &&
@@ -533,9 +658,17 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
     setUpdating(true);
     setError('');
     try {
+      // Update the CLIENT_DEADLINE tag within the description
+      let updatedDescription = editDescription.trim();
+      // Remove any existing CLIENT_DEADLINE tag
+      updatedDescription = updatedDescription.replace(/\n?\[CLIENT_DEADLINE:\s*[^\]]+\]/g, '');
+      // Append the new deadline if set
+      if (editClientDeadline.trim()) {
+        updatedDescription += `\n[CLIENT_DEADLINE: ${editClientDeadline.trim()}]`;
+      }
       await updateTaskDetails(task.id, {
         title: editTitle.trim(),
-        description: editDescription.trim(),
+        description: updatedDescription,
         moduleId: editModuleId,
         managerIds: editManagerId ? [editManagerId] : [],
         clientRequestId: parseInt(editClientRequestId) || 0,
@@ -554,45 +687,16 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
     allUsersOfRole: TaskUser[],
     selectedIds: string[],
     setSelectedIds: (ids: string[]) => void
-  ) => {
-    const handleToggle = (id: string) => {
-      if (selectedIds.includes(id)) {
-        setSelectedIds(selectedIds.filter((x) => x !== id));
-      } else {
-        setSelectedIds([...selectedIds, id]);
-      }
-    };
-
-    return (
-      <div className="space-y-1.5">
-        <span className="block text-xs font-semibold text-gray-400 uppercase tracking-wider">{label}</span>
-        <div className="max-h-36 overflow-y-auto rounded-lg border border-gray-700 bg-gray-900 p-2 space-y-1 scrollbar-thin scrollbar-thumb-gray-700 scrollbar-track-transparent">
-          {allUsersOfRole.length === 0 ? (
-            <div className="text-[11px] text-gray-500 p-1 italic">No users found. Loading...</div>
-          ) : (
-            allUsersOfRole.map((user) => {
-              const uid = user.id || user.userId || '';
-              const isChecked = selectedIds.includes(uid);
-              return (
-                <label
-                  key={uid}
-                  className={`flex items-center gap-2 text-xs cursor-pointer hover:bg-gray-800/60 px-2 py-1 rounded transition-colors ${isChecked ? 'text-white' : 'text-gray-400'}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={isChecked}
-                    onChange={() => handleToggle(uid)}
-                    className="rounded border-gray-700 bg-gray-850 text-primary-500 focus:ring-0 focus:ring-offset-0 w-3.5 h-3.5 cursor-pointer accent-primary-500"
-                  />
-                  <span className="truncate font-medium">{getUserDisplayName(user)}</span>
-                </label>
-              );
-            })
-          )}
-        </div>
-      </div>
-    );
-  };
+  ) => (
+    <SearchableUserSelector
+      label={label}
+      users={allUsersOfRole}
+      selectedIds={selectedIds}
+      onChange={setSelectedIds}
+      emptyLabel="No users found. Loading..."
+      placeholder={`Search ${label.replace('*', '').trim().toLowerCase()}...`}
+    />
+  );
 
   // CLIENT VIEW (LIMITED, READ-ONLY, STUNNING)
   if (currentUser?.role === 'CLIENT') {
@@ -673,8 +777,20 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                   placeholder="Describe your request..."
                 />
               ) : (
-                <div className="bg-gray-800/40 p-4 rounded-xl border border-gray-700/50 text-gray-300">
-                  {task.description || <span className="text-gray-600 italic">No description.</span>}
+                <div className="bg-gray-800/40 p-4 rounded-xl border border-gray-700/50 text-gray-300 space-y-3">
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="text-gray-500 font-semibold uppercase tracking-wider">Type</span>
+                    <span className="text-gray-200 font-medium">{getDescriptionType(task.description) || 'N/A'}</span>
+                  </div>
+                  <div className="whitespace-pre-wrap max-h-40 overflow-y-auto custom-scrollbar pr-2">
+                    {getDescriptionText(task.description) || <span className="text-gray-600 italic">No description.</span>}
+                  </div>
+                  {getClientDeadline(task.description) && (
+                    <div className="flex justify-between items-center text-xs border-t border-gray-700/30 pt-2">
+                      <span className="text-gray-500 font-semibold uppercase tracking-wider">Deadline</span>
+                      <span className="text-primary-300 font-medium font-mono">{new Date(getClientDeadline(task.description)!).toLocaleDateString()}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -712,20 +828,31 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
 
               <div className="space-y-3">
                 {isEditingClientFields ? (
-                  <div className="space-y-2">
-                    <span className="text-gray-500 font-semibold block mb-1">Manager Assignment:</span>
-                    <select
-                      value={editManagerId}
-                      onChange={(e) => setEditManagerId(e.target.value)}
-                      className="w-full bg-gray-850 border border-gray-700 rounded-md px-2 py-1 text-xs text-white focus:outline-none focus:border-primary-500"
-                    >
-                      <option value="">Select Manager</option>
-                      {usersList.filter(u => u.role === 'MANAGER' || u.role === 'ADMIN').map((m) => (
-                        <option key={m.id || m.userId} value={m.id || m.userId}>
-                          {getUserDisplayName(m)}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="space-y-3">
+                    <div className="space-y-2">
+                      <span className="text-gray-500 font-semibold block mb-1">Requested Deadline:</span>
+                      <input
+                        type="date"
+                        value={editClientDeadline}
+                        onChange={(e) => setEditClientDeadline(e.target.value)}
+                        className="w-full bg-gray-850 border border-gray-700 rounded-md px-2 py-1 text-xs text-white focus:outline-none focus:border-primary-500"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <span className="text-gray-500 font-semibold block mb-1">Manager Assignment:</span>
+                      <select
+                        value={editManagerId}
+                        onChange={(e) => setEditManagerId(e.target.value)}
+                        className="w-full bg-gray-850 border border-gray-700 rounded-md px-2 py-1 text-xs text-white focus:outline-none focus:border-primary-500"
+                      >
+                        <option value="">Select Manager</option>
+                        {usersList.filter(u => u.role === 'MANAGER' || u.role === 'ADMIN').map((m) => (
+                          <option key={m.id || m.userId} value={m.id || m.userId}>
+                            {getUserDisplayName(m)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 ) : (
                   <>
@@ -746,22 +873,103 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
 
             {/* Client Attachments Section */}
             <div className="space-y-2 text-sm text-gray-400">
-              <span className="font-semibold uppercase tracking-wider text-gray-500 text-xs">Attachments ({task.attachments?.length || 0})</span>
+              <div className="flex justify-between items-center">
+                <span className="font-semibold uppercase tracking-wider text-gray-500 text-xs">Attachments ({task.attachments?.length || 0})</span>
+              </div>
               {task.attachments && task.attachments.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-800/40 p-4 rounded-xl border border-gray-700/50">
                   {task.attachments.map((attachment: any) => {
                     const fileUrl = getFileUrl(attachment.fileUrl);
+                    const formattedSize = attachment.size
+                      ? (attachment.size > 1024 * 1024
+                        ? `${(attachment.size / (1024 * 1024)).toFixed(1)} MB`
+                        : `${(attachment.size / 1024).toFixed(0)} KB`)
+                      : 'N/A';
+                    const uploaderName = attachment.uploader?.name || attachment.uploader?.username || 'Unknown';
+                    const formattedDate = attachment.createdAt
+                      ? new Date(attachment.createdAt).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: true,
+                      })
+                      : '';
+                    const canDelete =
+                      attachment.uploaderId === currentUserId ||
+                      attachment.uploader?.id === currentUserId ||
+                      attachment.uploader?.userId === currentUserId ||
+                      currentUser?.role === 'SUPER_ADMIN';
+
                     return (
-                      <a
+                      <div
                         key={attachment.id}
-                        href={fileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-2.5 bg-gray-900/60 hover:bg-gray-900/90 border border-gray-700/50 rounded-xl p-2.5 text-xs text-gray-300 transition-all font-mono"
+                        className="bg-gray-900/70 border border-gray-700/60 rounded-xl p-3 flex flex-col justify-between gap-2 text-xs text-gray-300 transition-all font-mono"
                       >
-                        <FileText size={15} className="text-primary-400 shrink-0" />
-                        <span className="truncate" title={attachment.fileName}>{attachment.fileName}</span>
-                      </a>
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText size={16} className="text-primary-400 shrink-0" />
+                            <span className="truncate font-semibold text-gray-200" title={attachment.fileName}>
+                              {attachment.fileName}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between text-[10px] text-gray-400 font-sans border-t border-gray-800 pt-2 mt-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span>{formattedSize}</span>
+                            {formattedDate && (
+                              <>
+                                <span>•</span>
+                                <span>{formattedDate}</span>
+                              </>
+                            )}
+                            <span>•</span>
+                            <span className="truncate text-gray-300" title={uploaderName}>By {uploaderName}</span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewFile({
+                                fileName: attachment.fileName,
+                                fileUrl,
+                                fileType: attachment.fileType,
+                                size: attachment.size,
+                                createdAt: attachment.createdAt,
+                                uploaderName,
+                              })}
+                              className="p-1 text-gray-400 hover:text-primary-300 hover:bg-gray-800 rounded-lg transition-colors"
+                              title="View File"
+                            >
+                              <Eye size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadAttachment(fileUrl, attachment.fileName)}
+                              className="p-1 text-gray-400 hover:text-green-300 hover:bg-gray-800 rounded-lg transition-colors"
+                              title="Download File"
+                            >
+                              <Download size={14} />
+                            </button>
+                            {canDelete && !isDeleted && (
+                              <button
+                                type="button"
+                                disabled={deletingAttachmentId === attachment.id}
+                                onClick={() => handleDeleteAttachment(attachment.id)}
+                                className="p-1 text-gray-500 hover:text-red-400 hover:bg-gray-800 rounded-lg transition-colors disabled:opacity-50"
+                                title="Delete Attachment"
+                              >
+                                {deletingAttachmentId === attachment.id ? (
+                                  <Loader2 size={14} className="animate-spin text-red-400" />
+                                ) : (
+                                  <Trash2 size={14} />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -811,6 +1019,21 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                     </button>
                   </>
                 )}
+              </div>
+            )}
+
+            {task.status === 'PENDING_CLIENT_ACK' && (
+              <div className="flex justify-end gap-3 border-t border-gray-800 pt-4">
+                <button onClick={onClose} className="rounded-2xl border border-gray-700 px-5 py-3 text-sm text-gray-300 hover:bg-gray-800 transition-colors">
+                  Close
+                </button>
+                <button
+                  onClick={() => handleStatusUpdate('ACKNOWLEDGED')}
+                  disabled={updating}
+                  className="inline-flex items-center justify-center rounded-2xl bg-primary-500 px-5 py-3 text-sm font-semibold text-white hover:bg-primary-400 transition-colors disabled:opacity-60"
+                >
+                  {updating ? 'Acknowledging...' : 'Acknowledge Completion'}
+                </button>
               </div>
             )}
           </div>
@@ -871,8 +1094,11 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
             'MANAGER_REVIEW',
             'DEPLOYMENT',
             'FINAL_TESTING_OF_PATCH',
-            'COMPLETED'
+            'COMPLETED',
+            'PENDING_CLIENT_ACK',
+            'ACKNOWLEDGED'
           ];
+          const lastStepIdx = STAGE_STEPS.length - 1;
 
           const getActiveIndex = (status: string) => {
             if (status === 'RETURNED_TO_DEVELOPER' || status === 'DELAYED') return STAGE_STEPS.indexOf('IN_DEVELOPMENT');
@@ -909,6 +1135,10 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
               case 'FINAL_TESTING_OF_PATCH':
                 return task.verifiers && task.verifiers.length > 0 ? task.verifiers.map(getUserDisplayName).join(', ') : 'Verifiers';
               case 'COMPLETED':
+                return task.managers && task.managers.length > 0 ? task.managers.map(getUserDisplayName).join(', ') : 'Managers';
+              case 'PENDING_CLIENT_ACK':
+                return task.client ? getUserDisplayName(task.client) : 'Client';
+              case 'ACKNOWLEDGED':
                 return 'Closed';
               default:
                 return 'N/A';
@@ -920,7 +1150,7 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
               <div className="flex items-center justify-between overflow-x-auto gap-4 py-2 scrollbar-none">
                 {STAGE_STEPS.map((step, idx) => {
                   const isActive = idx === activeIdx;
-                  const isCompleted = idx < activeIdx || (task.status === 'COMPLETED' && idx === 8);
+                  const isCompleted = idx < activeIdx || (idx === lastStepIdx && activeIdx === lastStepIdx);
                   const isDelayed = isActive && (task.status === 'DELAYED' || (task.plannedEndDate && new Date(task.plannedEndDate).getTime() < Date.now()));
                   const isBlocked = isActive && task.status === 'ON_HOLD';
 
@@ -952,7 +1182,7 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                           {step.replace(/_/g, ' ')}
                         </span>
                       </div>
-                      {idx < 8 && (
+                      {idx < lastStepIdx && (
                         <div className={`flex-1 h-0.5 mx-2 rounded ${isCompleted ? 'bg-emerald-600' : 'bg-gray-800'}`} />
                       )}
                     </div>
@@ -990,34 +1220,137 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
           <div className="lg:col-span-2 space-y-8">
             <section>
               <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-3">Description</h3>
-              <div className="text-gray-300 whitespace-pre-wrap text-sm leading-relaxed bg-gray-800/50 p-5 rounded-xl border border-gray-700/50 min-h-[100px]">
-                {task.description || <span className="text-gray-600 italic">No description provided.</span>}
+              <div className="bg-gray-800/50 rounded-xl border border-gray-700/50 border-l-4 border-l-primary-500 min-h-[100px] overflow-hidden">
+                <div className="flex justify-between items-center px-5 py-3 bg-gray-900/40 border-b border-gray-700/40">
+                  <span className="text-[11px] text-gray-500 font-semibold uppercase tracking-wider">Type</span>
+                  <span className="text-xs text-primary-300 font-semibold bg-primary-500/10 px-2.5 py-1 rounded-md border border-primary-500/20">{getDescriptionType(task.description) || 'N/A'}</span>
+                </div>
+                <div className="text-gray-300 text-sm leading-relaxed whitespace-pre-wrap px-5 py-4 max-h-40 overflow-y-auto custom-scrollbar pr-3">
+                  {getDescriptionText(task.description) || <span className="text-gray-600 italic">No description provided.</span>}
+                </div>
+                {getClientDeadline(task.description) && (
+                  <div className="flex justify-between items-center text-xs px-5 py-3 border-t border-gray-700/40 bg-gray-900/20">
+                    <span className="text-gray-500 font-semibold uppercase tracking-wider">Deadline</span>
+                    <span className="text-primary-300 font-medium font-mono">{new Date(getClientDeadline(task.description)!).toLocaleDateString()}</span>
+                  </div>
+                )}
               </div>
             </section>
 
-            {/* Comments Area */}
+            {/* Dates Section */}
             <section>
-              <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-2 text-white">
-                <MessageSquare size={16} /> Comments
-              </h3>
-              <div className="space-y-4">
-                <form onSubmit={handleCommentSubmit} className="space-y-3">
-                  <div className="flex gap-3">
-                    <input
-                      type="text"
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      placeholder="Write a comment..."
-                      disabled={isDeleted || updating}
-                      className="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-primary-500 transition-colors"
-                    />
-                    <button type="submit" disabled={isDeleted || updating} className="bg-primary-600 hover:bg-primary-500 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-primary-600/15 hover:shadow-primary-600/25">
-                      Post
-                    </button>
+              <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-3">Dates</h3>
+              <div className="bg-gray-800/50 rounded-xl p-5 border border-gray-700/50 text-white">
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-gray-500 flex items-center gap-1"><CalendarDays size={14} /> Given</span>
+                    <span className="text-gray-300">{task.dateGiven ? new Date(task.dateGiven).toLocaleDateString() : new Date(task.createdAt).toLocaleDateString()}</span>
                   </div>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-gray-500 flex items-center gap-1"><Clock size={14} /> Started</span>
+                    <span className="text-gray-300">{task.dateStarted ? new Date(task.dateStarted).toLocaleDateString() : 'Not started'}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-gray-500 flex items-center gap-1"><CheckCircle2 size={14} /> Ended</span>
+                    <span className="text-gray-300">{task.dateEnded ? new Date(task.dateEnded).toLocaleDateString() : 'In progress'}</span>
+                  </div>
+                  {getClientDeadline(task.description) && (
+                    <div className="flex justify-between items-center text-sm border-t border-gray-700/30 pt-2 mt-2">
+                      <span className="text-gray-500 flex items-center gap-1 font-semibold"><Clock size={14} /> Requested Deadline</span>
+                      <span className="text-primary-300 font-medium font-mono">{new Date(getClientDeadline(task.description)!).toLocaleDateString()}</span>
+                    </div>
+                  )}
+                  {/* Bug 2 fix: Inline editable Approved Deadline */}
+                  <div className="border-t border-gray-700/30 pt-2 mt-2">
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-500 flex items-center gap-1 font-semibold"><CheckCircle2 size={14} /> Approved Deadline</span>
+                      {!isEditingDeadline ? (
+                        <div className="flex items-center gap-2">
+                          {task.plannedEndDate ? (
+                            <span className="text-emerald-400 font-medium font-mono">{new Date(task.plannedEndDate).toLocaleDateString()}</span>
+                          ) : (
+                            <span className="text-amber-400 font-medium italic">Pending Approval</span>
+                          )}
+                          {canAssignResources && !isDeleted && !['COMPLETED', 'REJECTED', 'CANCELLED'].includes(task.status) && (
+                            <button
+                              onClick={() => {
+                                setInlineDeadline(task.plannedEndDate ? task.plannedEndDate.split('T')[0] : '');
+                                setIsEditingDeadline(true);
+                              }}
+                              className="text-[10px] font-semibold text-primary-400 hover:text-primary-300 transition-colors bg-primary-500/10 hover:bg-primary-500/20 border border-primary-500/20 px-2 py-0.5 rounded-md"
+                            >
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="date"
+                            value={inlineDeadline}
+                            onChange={(e) => setInlineDeadline(e.target.value)}
+                            className="bg-gray-900 border border-gray-700 rounded-md px-2 py-1 text-xs text-white focus:outline-none focus:border-primary-500 transition-colors w-[130px]"
+                          />
+                          <button
+                            onClick={async () => {
+                              if (!inlineDeadline) {
+                                setError('Please select a deadline date.');
+                                return;
+                              }
+                              setSavingDeadline(true);
+                              setError('');
+                              try {
+                                const updated = await updateTaskDetails(task.id, {
+                                  plannedEndDate: inlineDeadline,
+                                });
+                                setIsEditingDeadline(false);
+                                if (onUpdated) onUpdated(updated);
+                              } catch (err: any) {
+                                setError(err?.response?.data?.error || 'Failed to update deadline.');
+                              } finally {
+                                setSavingDeadline(false);
+                              }
+                            }}
+                            disabled={savingDeadline}
+                            className="text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 transition-colors bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 px-2 py-0.5 rounded-md disabled:opacity-50"
+                          >
+                            {savingDeadline ? '...' : 'Save'}
+                          </button>
+                          <button
+                            onClick={() => setIsEditingDeadline(false)}
+                            className="text-[10px] font-semibold text-gray-400 hover:text-gray-300 transition-colors"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Additional Comments Area */}
+            <section className="space-y-4">
+              <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-1 flex items-center gap-2 text-white">
+                <MessageSquare size={16} className="text-primary-400" /> Additional Comments
+              </h3>
+
+              {/* Additional Comment Form */}
+              <div className="bg-gray-800/50 p-5 rounded-xl border border-gray-700/50 space-y-3">
+                <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-1">Additional Comment</span>
+                <form onSubmit={handleCommentSubmit} className="space-y-3">
+                  <textarea
+                    rows={3}
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="Write a comment..."
+                    disabled={isDeleted || updating}
+                    className="w-full bg-gray-800 border border-gray-700 rounded-lg p-3 text-sm text-white focus:outline-none focus:border-primary-500 transition-colors resize-none"
+                  />
 
                   {/* Attachment input row */}
-                  <div className="flex items-center justify-between gap-3 bg-gray-800/40 p-3 rounded-lg border border-gray-700/50">
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-900/50 p-3 rounded-lg border border-gray-700/50">
                     <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-primary-400 hover:text-primary-300 transition-colors select-none">
                       <Paperclip size={14} className="shrink-0" />
                       <span>Attach File (uploads instantly)</span>
@@ -1029,7 +1362,7 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                           if (e.target.files && e.target.files.length > 0) {
                             const file = e.target.files[0];
                             setUpdating(true);
-                            setError('');
+                            setCommentError('');
                             try {
                               const formData = new FormData();
                               formData.append('file', file);
@@ -1047,7 +1380,7 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                                 onUpdated(taskRes.data);
                               }
                             } catch (err: any) {
-                              setError(err?.response?.data?.error || 'Failed to upload attachment.');
+                              setCommentError(err?.response?.data?.error || 'Failed to upload attachment.');
                             } finally {
                               setUpdating(false);
                             }
@@ -1081,66 +1414,236 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                       })}
                     </div>
                   )}
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="submit"
+                      disabled={isDeleted || updating || !commentText.trim()}
+                      className="bg-primary-600 hover:bg-primary-500 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-primary-600/15 hover:shadow-primary-600/25"
+                    >
+                      Post
+                    </button>
+                  </div>
+                  {commentError && (
+                    <p className="text-xs text-red-400 mt-2 font-medium">{commentError}</p>
+                  )}
                 </form>
+              </div>
 
-                <div className="space-y-4 mt-6">
+              {/* Previous Comments Section */}
+              <div className="bg-gray-800/50 p-5 rounded-xl border border-gray-700/50 space-y-3">
+                <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-1">Previous Comments</span>
+                <div className="space-y-4 max-h-60 overflow-y-auto custom-scrollbar pr-2">
                   {task.comments && task.comments.length > 0 ? (
-                    task.comments.map((comment: any) => (
-                      <div key={comment.id} className="flex gap-3">
-                        <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-sm border border-gray-600/30">
-                          {getUserInitial(comment.user)}
-                        </div>
-                        <div className="bg-gray-800/50 border border-gray-700/70 rounded-lg p-3.5 flex-1 shadow-sm">
-                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mb-1.5 border-b border-gray-700/30 pb-1.5">
-                            <span className="text-sm font-semibold text-gray-200">
-                              {comment.authorName || getUserDisplayName(comment.user)}
-                            </span>
-                            <div className="flex items-center gap-1.5 text-xs text-gray-400">
-                              <span className="px-2 py-0.5 rounded bg-gray-700/60 font-semibold text-[10px] tracking-wider uppercase text-primary-300">
-                                {comment.authorRole || comment.user?.role || 'User'}
-                              </span>
-                              <span className="text-gray-600">•</span>
-                              <span className="text-gray-500 font-mono">
-                                {new Date(comment.createdAt).toLocaleString()}
-                              </span>
-                            </div>
+                    [...task.comments]
+                      .sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+                      .map((comment: any) => (
+                        <div key={comment.id} className="flex gap-3">
+                          <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-sm border border-gray-600/30">
+                            {getUserInitial(comment.user)}
                           </div>
-                          <p className="text-sm text-gray-300 leading-relaxed whitespace-pre-wrap">{comment.content}</p>
-
-                          {/* Ordered comment attachments list */}
-                          {comment.files && Array.isArray(comment.files) && comment.files.length > 0 && (
-                            <div className="mt-3 pt-2.5 border-t border-gray-700/40 flex flex-wrap gap-2">
-                              {comment.files.map((file: any, idx: number) => {
-                                const isUrl = typeof file === 'string' && file.startsWith('/uploads/');
-                                const fileUrl = isUrl ? getFileUrl(file) : '#';
-                                const fileName = isUrl
-                                  ? file.substring(file.lastIndexOf('/') + 1).split('_')[0] + file.substring(file.lastIndexOf('.'))
-                                  : (typeof file === 'string' ? file : (file.name || 'attachment'));
-                                return (
-                                  <a
-                                    key={idx}
-                                    href={fileUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center gap-2 bg-gray-900/60 hover:bg-gray-900/95 border border-gray-700/50 rounded-lg px-3 py-1.5 text-xs text-gray-300 transition-all select-none shadow-sm hover:shadow group max-w-xs shrink-0 font-mono"
-                                  >
-                                    <FileText size={13} className="text-primary-400 group-hover:scale-105 transition-transform" />
-                                    <span className="truncate" title={fileName}>{fileName}</span>
-                                  </a>
-                                );
-                              })}
+                          <div className="bg-gray-900/60 border border-gray-700/70 rounded-lg p-3.5 flex-1 shadow-sm">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mb-1.5 border-b border-gray-700/30 pb-1.5">
+                              <span className="text-sm font-semibold text-gray-200">
+                                {comment.authorName || getUserDisplayName(comment.user)}
+                              </span>
+                              <div className="flex items-center gap-1.5 text-xs text-gray-400">
+                                <span className="px-2 py-0.5 rounded bg-gray-700/60 font-semibold text-[10px] tracking-wider uppercase text-primary-300">
+                                  {comment.authorRole || comment.user?.role || 'User'}
+                                </span>
+                                <span className="text-gray-600">•</span>
+                                <span className="text-gray-500 font-mono">
+                                  {new Date(comment.createdAt).toLocaleString()}
+                                </span>
+                              </div>
                             </div>
-                          )}
+                            <p className="text-sm text-gray-300 leading-relaxed whitespace-pre-wrap">{comment.content}</p>
+
+                            {/* Comment attachments list */}
+                            {comment.files && Array.isArray(comment.files) && comment.files.length > 0 && (
+                              <div className="mt-3 pt-2.5 border-t border-gray-700/40 flex flex-wrap gap-2">
+                                {comment.files.map((file: any, idx: number) => {
+                                  const isUrl = typeof file === 'string' && file.startsWith('/uploads/');
+                                  const fileUrl = isUrl ? getFileUrl(file) : '#';
+                                  const fileName = isUrl
+                                    ? file.substring(file.lastIndexOf('/') + 1).split('_')[0] + file.substring(file.lastIndexOf('.'))
+                                    : (typeof file === 'string' ? file : (file.name || 'attachment'));
+                                  return (
+                                    <a
+                                      key={idx}
+                                      href={fileUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="flex items-center gap-2 bg-gray-900/60 hover:bg-gray-900/95 border border-gray-700/50 rounded-lg px-3 py-1.5 text-xs text-gray-300 transition-all select-none shadow-sm hover:shadow group max-w-xs shrink-0 font-mono"
+                                    >
+                                      <FileText size={13} className="text-primary-400 group-hover:scale-105 transition-transform" />
+                                      <span className="truncate" title={fileName}>{fileName}</span>
+                                    </a>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      ))
                   ) : (
-                    <div className="text-sm text-gray-500 italic text-center py-6 border border-dashed border-gray-700 rounded-xl">
+                    <div className="text-sm text-gray-500 italic text-center py-6 border border-dashed border-gray-700/60 rounded-xl">
                       No comments yet. Be the first to comment!
                     </div>
                   )}
                 </div>
               </div>
+            </section>
+
+            {/* Workflow Timeline Section */}
+            <section className="space-y-4">
+              <div className="flex items-center gap-4 border-b border-gray-800 pb-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('timeline')}
+                  className={`text-sm font-semibold uppercase tracking-wider flex items-center gap-2 pb-1 transition-colors border-b-2 ${activeTab === 'timeline'
+                    ? 'text-primary-400 border-primary-500'
+                    : 'text-gray-400 border-transparent hover:text-gray-200'
+                    }`}
+                >
+                  <Clock size={16} /> Workflow Timeline
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('audit')}
+                  className={`text-sm font-semibold uppercase tracking-wider flex items-center gap-2 pb-1 transition-colors border-b-2 ${activeTab === 'audit'
+                    ? 'text-primary-400 border-primary-500'
+                    : 'text-gray-400 border-transparent hover:text-gray-200'
+                    }`}
+                >
+                  <Users size={16} /> Audit Trail
+                </button>
+              </div>
+
+              {activeTab === 'timeline' ? (
+                <div className="space-y-3 max-h-80 overflow-y-auto custom-scrollbar pr-2">
+                  {(() => {
+                    const sortedStatusHistory = [...(task.statusHistory || [])].sort((a: any, b: any) => {
+                      const timeA = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+                      const timeB = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+                      return timeB - timeA;
+                    });
+
+                    if (sortedStatusHistory.length === 0) {
+                      return (
+                        <div className="text-xs text-gray-500 italic text-center py-6 border border-dashed border-gray-700/60 rounded-xl">
+                          No timeline available.
+                        </div>
+                      );
+                    }
+
+                    return sortedStatusHistory.map((history: any, i: number) => {
+                      const prevLabel = STATUSES.find(s => s.value === history.previousStatus)?.label || history.previousStatus || "Draft";
+                      const newLabel = STATUSES.find(s => s.value === history.newStatus)?.label || history.newStatus;
+                      const actorName = history.actor ? getUserDisplayName(history.actor) : (history.changedByName || history.changedByUsername || 'System / Author');
+                      const actorRole = history.actor?.role ? history.actor.role : (history.changedByRole || 'SYSTEM');
+
+                      return (
+                        <div key={history.id || i} className="bg-gray-900/60 border border-gray-700/60 rounded-xl p-4 space-y-3">
+                          {/* User Name & Role Badge */}
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-bold text-white">{actorName}</span>
+                              <span className="px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-wider bg-primary-500/20 text-primary-300 border border-primary-500/30">
+                                {actorRole}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Timestamp */}
+                          <div className="text-xs text-gray-400 font-mono">
+                            {formatTimelineDate(history.createdAt)}
+                          </div>
+
+                          {/* Previous Status → New Status */}
+                          <div className="flex items-center gap-2 text-xs font-bold text-white pt-1">
+                            <span className="bg-gray-800 px-2.5 py-1 rounded text-gray-300 border border-gray-700">
+                              {prevLabel}
+                            </span>
+                            <span className="text-primary-400 font-bold">→</span>
+                            <span className="bg-primary-500/20 text-primary-300 px-2.5 py-1 rounded border border-primary-500/30">
+                              {newLabel}
+                            </span>
+                          </div>
+
+                          {/* Reason */}
+                          {history.reason && (
+                            <div className="pt-2 border-t border-gray-800/80 space-y-1">
+                              <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider block">
+                                Reason
+                              </span>
+                              <p className="text-xs text-gray-300 whitespace-pre-wrap leading-relaxed">
+                                {history.reason}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-80 overflow-y-auto custom-scrollbar pr-2">
+                  {(() => {
+                    const sortedAuditLogs = [...(task.auditLogs || [])].sort((a: any, b: any) => {
+                      const timeA = a?.changedAt || a?.createdAt ? new Date(a.changedAt || a.createdAt).getTime() : 0;
+                      const timeB = b?.changedAt || b?.createdAt ? new Date(b.changedAt || b.createdAt).getTime() : 0;
+                      return timeB - timeA;
+                    });
+
+                    if (sortedAuditLogs.length === 0) {
+                      return (
+                        <div className="text-xs text-gray-500 italic text-center py-6 border border-dashed border-gray-700/60 rounded-xl">
+                          No audit trail available.
+                        </div>
+                      );
+                    }
+
+                    return sortedAuditLogs.map((log: any, i: number) => {
+                      const actorName = log.actor ? getUserDisplayName(log.actor) : 'System / Author';
+                      const actorRole = log.actor?.role ? log.actor.role : 'System';
+
+                      return (
+                        <div key={log.id || i} className="bg-gray-900/60 border border-gray-700/60 rounded-xl p-4 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-500 font-medium">
+                            <span className="text-gray-400 font-semibold truncate max-w-[200px]" title={task.title}>Field: {log.fieldChanged}</span>
+                            <span className="font-mono text-gray-400">{formatTimelineDate(log.changedAt || log.createdAt)}</span>
+                          </div>
+
+                          <div className="text-gray-200 font-medium space-y-1">
+                            {log.oldValue && (
+                              <div className="text-xs text-gray-400">
+                                <span className="text-gray-500">Old Value:</span> <span className="bg-gray-900 px-1 py-0.5 rounded border border-gray-800 font-mono text-[11px]">{log.oldValue}</span>
+                              </div>
+                            )}
+                            {log.newValue && (
+                              <div className="text-xs text-gray-200">
+                                <span className="text-gray-500">New Value:</span> <span className="bg-primary-500/10 text-primary-300 px-1 py-0.5 rounded border border-primary-500/20 font-mono text-[11px]">{log.newValue}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 text-xs text-gray-300">
+                            <span className="font-medium text-gray-200">{actorName}</span>
+                            <span className="text-[10px] text-yellow-500 font-bold bg-yellow-500/10 border border-yellow-500/20 px-1.5 py-0.2 rounded uppercase tracking-wider">{actorRole}</span>
+                          </div>
+
+                          {log.reason && (
+                            <p className="text-xs text-gray-400 italic bg-gray-900/60 px-3 py-2 rounded-lg border border-gray-800/60 mt-1">
+                              "{log.reason}"
+                            </p>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              )}
             </section>
           </div>
 
@@ -1168,6 +1671,31 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                   {updating && <p className="text-xs text-primary-400 text-center mt-1 animate-pulse">Updating...</p>}
                   {error && <p className="text-xs text-danger-300 mt-2">{error}</p>}
                 </div>
+              </div>
+            )}
+
+            {/* ── Acknowledge card (COMPLETED only, assigned manager) ── */}
+            {task.status === 'COMPLETED' && currentUser?.role === 'MANAGER' && isTaskManager && !isDeleted && (
+              <div className="bg-gray-800/50 rounded-xl p-5 border border-gray-700/50 space-y-2">
+                <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-2 text-white">
+                  <CheckCircle2 size={16} /> Acknowledge Completion
+                </h3>
+                <button
+                  onClick={() => handleStatusUpdate('ACKNOWLEDGED')}
+                  disabled={updating}
+                  className="w-full inline-flex items-center justify-center rounded-lg bg-primary-500 px-3 py-2.5 text-sm font-semibold text-white hover:bg-primary-400 transition-colors disabled:opacity-50"
+                >
+                  {updating ? 'Acknowledging...' : 'Acknowledge & Close'}
+                </button>
+                {task.clientId && (
+                  <button
+                    onClick={() => handleStatusUpdate('PENDING_CLIENT_ACK')}
+                    disabled={updating}
+                    className="w-full inline-flex items-center justify-center rounded-lg border border-gray-600 px-3 py-2.5 text-sm font-semibold text-gray-200 hover:bg-gray-700/50 transition-colors disabled:opacity-50"
+                  >
+                    {updating ? 'Sending...' : 'Send to Client for Acknowledgement'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -1382,30 +1910,21 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                   </div>
 
                   {canAssignResources && (
-                    <div className="space-y-2">
-                      <span className="text-xs font-medium text-gray-400">Client Assignment (Optional)</span>
-                      <select
-                        value={editClientId}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEditClientId(val);
-                          if (!val) {
-                            setEditClientRequestId('0');
-                          }
-                        }}
-                        className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-primary-500 transition-colors"
-                      >
-                        <option value="">No Client (Internal Request)</option>
-                        {usersList.filter(u => u.role === 'CLIENT').map((u) => {
-                          const id = u.id || u.userId || '';
-                          return (
-                            <option key={id} value={id}>
-                              {getUserDisplayName(u)}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </div>
+                    <SearchableUserSelector
+                      label="Client Assignment (Optional)"
+                      users={usersList.filter(u => u.role === 'CLIENT')}
+                      selectedIds={editClientId ? [editClientId] : []}
+                      onChange={(ids) => {
+                        const val = ids[0] || '';
+                        setEditClientId(val);
+                        if (!val) {
+                          setEditClientRequestId('0');
+                        }
+                      }}
+                      singleSelect
+                      emptyLabel="No Client (Internal Request)"
+                      placeholder="Search client..."
+                    />
                   )}
 
 
@@ -1416,18 +1935,6 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                     <span className="text-gray-500">Client:</span>
                     <span className="font-medium text-gray-200">{task.client ? getUserDisplayName(task.client) : 'Internal Request'}</span>
                   </div>
-                  {/* Show client phone if stored in description */}
-                  {(() => {
-                    const phoneMatch = task.description?.match(/\[CLIENT_PHONE:\s*([^\]]+)\]/);
-                    if (!phoneMatch) return null;
-                    return (
-                      <div className="flex justify-between items-start">
-                        <span className="text-gray-500">Client Phone:</span>
-                        <span className="font-medium text-primary-300 font-mono text-xs">{phoneMatch[1]}</span>
-                      </div>
-                    );
-                  })()}
-
                   {getClientDeadline(task.description) && (
                     <div className="flex justify-between items-start border-t border-gray-700/30 pt-2.5">
                       <span className="text-gray-500 font-semibold text-primary-400">Requested Deadline:</span>
@@ -1539,8 +2046,8 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                   onClick={handleDeleteRestore}
                   disabled={updating}
                   className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition disabled:opacity-50 ${isDeleted
-                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                      : 'bg-red-600/90 hover:bg-red-500 text-white'
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    : 'bg-red-600/90 hover:bg-red-500 text-white'
                     }`}
                 >
                   {isDeleted ? <RotateCcw size={16} /> : <Trash2 size={16} />}
@@ -1550,40 +2057,25 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
             )}
 
             {/* Attachments Section */}
-            <div className="bg-gray-800/50 rounded-xl p-5 border border-gray-700/50 text-white">
-              <div className="flex justify-between items-center mb-4">
+            <div className="bg-gray-800/50 rounded-xl p-5 border border-gray-700/50 text-white space-y-4">
+              <div className="flex justify-between items-center">
                 <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider flex items-center gap-2">
                   <Paperclip size={16} /> Attachments ({task.attachments?.length || 0})
                 </h3>
-                {/* Upload button directly in attachments panel */}
+                {/* Upload & Staging Button */}
                 {!isDeleted && (
-                  <label className="text-xs font-semibold text-primary-400 hover:text-primary-300 transition-colors cursor-pointer select-none">
-                    Upload
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-primary-400 hover:text-primary-300 transition-colors cursor-pointer select-none bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-xl border border-gray-700">
+                    <Paperclip size={13} />
+                    <span>Choose Files...</span>
                     <input
                       type="file"
+                      multiple
                       className="hidden"
                       disabled={updating}
-                      onChange={async (e) => {
+                      onChange={(e) => {
                         if (e.target.files && e.target.files.length > 0) {
-                          const file = e.target.files[0];
-                          setUpdating(true);
-                          setError('');
-                          try {
-                            const formData = new FormData();
-                            formData.append('file', file);
-                            const taskRes = await api.post(`/tasks/${task.id}/attachments`, formData, {
-                              headers: {
-                                'Content-Type': 'multipart/form-data',
-                              },
-                            });
-                            if (onUpdated) {
-                              onUpdated(taskRes.data);
-                            }
-                          } catch (err: any) {
-                            setError(err?.response?.data?.error || 'Failed to upload attachment.');
-                          } finally {
-                            setUpdating(false);
-                          }
+                          const files = Array.from(e.target.files);
+                          setStagedAttachments((prev) => [...prev, ...files]);
                         }
                       }}
                     />
@@ -1591,8 +2083,75 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                 )}
               </div>
 
+              {/* Multi-File Staging Area */}
+              {stagedAttachments.length > 0 && (
+                <div className="bg-primary-950/40 border border-primary-800/60 rounded-xl p-3 space-y-2.5 animate-fadeIn">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-primary-300 flex items-center gap-1.5">
+                      <UploadCloud size={14} /> {stagedAttachments.length} file(s) staged for upload
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStagedAttachments([])}
+                      className="text-[10px] text-gray-400 hover:text-red-400 transition-colors"
+                    >
+                      Cancel All
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+                    {stagedAttachments.map((f, idx) => {
+                      const fSize = f.size > 1024 * 1024
+                        ? `${(f.size / (1024 * 1024)).toFixed(1)} MB`
+                        : `${(f.size / 1024).toFixed(0)} KB`;
+                      return (
+                        <div key={idx} className="flex items-center justify-between text-xs bg-gray-900/80 px-2.5 py-1.5 rounded-lg border border-gray-800">
+                          <span className="truncate font-mono text-gray-200" title={f.name}>{f.name}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] text-gray-400 font-mono">{fSize}</span>
+                            <button
+                              type="button"
+                              onClick={() => setStagedAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                              className="text-gray-500 hover:text-red-400"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 border-t border-primary-900/60 pt-2">
+                    <label className="text-xs text-gray-400 hover:text-gray-200 cursor-pointer px-2 py-1">
+                      + Add More
+                      <input
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files && e.target.files.length > 0) {
+                            setStagedAttachments((prev) => [...prev, ...Array.from(e.target.files!)]);
+                          }
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={updating}
+                      onClick={handleConfirmUploadStagedFiles}
+                      className="inline-flex items-center gap-1.5 bg-primary-600 hover:bg-primary-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl shadow transition-colors disabled:opacity-50"
+                    >
+                      {updating ? <Loader2 size={13} className="animate-spin" /> : <UploadCloud size={13} />}
+                      <span>Confirm Upload</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Uploaded Attachments List */}
               {task.attachments && task.attachments.length > 0 ? (
-                <div className="space-y-2.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                <div className="space-y-2.5 max-h-60 overflow-y-auto custom-scrollbar pr-1">
                   {task.attachments.map((attachment: any) => {
                     const fileUrl = getFileUrl(attachment.fileUrl);
                     const formattedSize = attachment.size
@@ -1600,25 +2159,125 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
                         ? `${(attachment.size / (1024 * 1024)).toFixed(1)} MB`
                         : `${(attachment.size / 1024).toFixed(0)} KB`)
                       : 'N/A';
+                    const uploaderName = attachment.uploader?.name || attachment.uploader?.username || 'Unknown';
+                    const formattedDate = attachment.createdAt
+                      ? new Date(attachment.createdAt).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: true,
+                      })
+                      : '';
+                    const canDelete =
+                      attachment.uploaderId === currentUserId ||
+                      attachment.uploader?.id === currentUserId ||
+                      attachment.uploader?.userId === currentUserId ||
+                      currentUser?.role === 'SUPER_ADMIN';
+
                     return (
-                      <div key={attachment.id} className="bg-gray-900/60 hover:bg-gray-900/90 border border-gray-700/50 rounded-xl p-2.5 flex items-start gap-2.5 transition-all">
-                        <FileText size={16} className="text-primary-400 shrink-0 mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <a
-                            href={fileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs font-medium text-gray-200 hover:text-primary-300 transition-colors block truncate font-mono"
-                            title={attachment.fileName}
-                          >
-                            {attachment.fileName}
-                          </a>
-                          <div className="flex items-center gap-1.5 text-[10px] text-gray-500 mt-1">
-                            <span>{formattedSize}</span>
-                            <span>•</span>
-                            <span className="truncate" title={attachment.uploader?.name || 'Unknown'}>By {attachment.uploader?.name || 'Unknown'}</span>
+                      <div key={attachment.id} className="bg-gray-900/70 hover:bg-gray-900/90 border border-gray-700/60 rounded-xl p-3 flex flex-col gap-2 transition-all">
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText size={16} className="text-primary-400 shrink-0" />
+                            <span className="text-xs font-semibold text-gray-200 truncate font-mono" title={attachment.fileName}>
+                              {attachment.fileName}
+                            </span>
                           </div>
                         </div>
+
+                        <div className="flex items-center justify-between text-[10px] text-gray-400 border-t border-gray-800/80 pt-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span>{formattedSize}</span>
+                            <span>•</span>
+                            <span className="truncate" title={uploaderName}>By {uploaderName}</span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {/* View / Preview */}
+                            <button
+                              type="button"
+                              onClick={() => setPreviewFile({
+                                fileName: attachment.fileName,
+                                fileUrl,
+                                fileType: attachment.fileType,
+                                size: attachment.size,
+                                createdAt: attachment.createdAt,
+                                uploaderName,
+                              })}
+                              className="p-1 text-gray-400 hover:text-primary-300 hover:bg-gray-800 rounded-lg transition-colors"
+                              title="View File"
+                            >
+                              <Eye size={14} />
+                            </button>
+
+                            {/* Download */}
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadAttachment(fileUrl, attachment.fileName)}
+                              className="p-1 text-gray-400 hover:text-green-300 hover:bg-gray-800 rounded-lg transition-colors"
+                              title="Download File"
+                            >
+                              <Download size={14} />
+                            </button>
+
+                            {/* Re-upload / Replace */}
+                            {!isDeleted && canDelete && (
+                              <label
+                                className="p-1 text-gray-400 hover:text-amber-300 hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
+                                title="Re-upload / Replace File"
+                              >
+                                <RefreshCw size={13} />
+                                <input
+                                  type="file"
+                                  className="hidden"
+                                  onChange={async (e) => {
+                                    if (e.target.files && e.target.files.length > 0) {
+                                      const file = e.target.files[0];
+                                      setUpdating(true);
+                                      try {
+                                        // Delete existing attachment first
+                                        await deleteTaskAttachment(task.id, attachment.id);
+                                        // Upload new replacement file
+                                        const formData = new FormData();
+                                        formData.append('file', file);
+                                        const res = await api.post(`/tasks/${task.id}/attachments`, formData, {
+                                          headers: { 'Content-Type': 'multipart/form-data' },
+                                        });
+                                        if (onUpdated) onUpdated(res.data);
+                                      } catch (err: any) {
+                                        setError(err?.response?.data?.error || 'Failed to replace attachment.');
+                                      } finally {
+                                        setUpdating(false);
+                                      }
+                                    }
+                                  }}
+                                />
+                              </label>
+                            )}
+
+                            {/* Delete Attachment */}
+                            {canDelete && !isDeleted && (
+                              <button
+                                type="button"
+                                disabled={deletingAttachmentId === attachment.id}
+                                onClick={() => handleDeleteAttachment(attachment.id)}
+                                className="p-1 text-gray-500 hover:text-red-400 hover:bg-gray-800 rounded-lg transition-colors disabled:opacity-50"
+                                title="Delete Attachment"
+                              >
+                                {deletingAttachmentId === attachment.id ? (
+                                  <Loader2 size={14} className="animate-spin text-red-400" />
+                                ) : (
+                                  <Trash2 size={14} />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {formattedDate && (
+                          <span className="text-[9px] text-gray-500 italic">Uploaded {formattedDate}</span>
+                        )}
                       </div>
                     );
                   })}
@@ -1630,220 +2289,17 @@ export function PatchDetailsModal({ task, onClose, onStatusChange, onCommentAdde
               )}
             </div>
 
-            <div className="bg-gray-800/50 rounded-xl p-5 border border-gray-700/50 text-white">
-              <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">Dates</h3>
-              <div className="space-y-3">
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-gray-500 flex items-center gap-1"><CalendarDays size={14} /> Given</span>
-                  <span className="text-gray-300">{task.dateGiven ? new Date(task.dateGiven).toLocaleDateString() : new Date(task.createdAt).toLocaleDateString()}</span>
-                </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-gray-500 flex items-center gap-1"><Clock size={14} /> Started</span>
-                  <span className="text-gray-300">{task.dateStarted ? new Date(task.dateStarted).toLocaleDateString() : 'Not started'}</span>
-                </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-gray-500 flex items-center gap-1"><CheckCircle2 size={14} /> Ended</span>
-                  <span className="text-gray-300">{task.dateEnded ? new Date(task.dateEnded).toLocaleDateString() : 'In progress'}</span>
-                </div>
-                {getClientDeadline(task.description) && (
-                  <div className="flex justify-between items-center text-sm border-t border-gray-700/30 pt-2 mt-2">
-                    <span className="text-gray-500 flex items-center gap-1 font-semibold"><Clock size={14} /> Requested Deadline</span>
-                    <span className="text-primary-300 font-medium font-mono">{new Date(getClientDeadline(task.description)!).toLocaleDateString()}</span>
-                  </div>
-                )}
-                {/* Bug 2 fix: Inline editable Approved Deadline */}
-                <div className="border-t border-gray-700/30 pt-2 mt-2">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-gray-500 flex items-center gap-1 font-semibold"><CheckCircle2 size={14} /> Approved Deadline</span>
-                    {!isEditingDeadline ? (
-                      <div className="flex items-center gap-2">
-                        {task.plannedEndDate ? (
-                          <span className="text-emerald-400 font-medium font-mono">{new Date(task.plannedEndDate).toLocaleDateString()}</span>
-                        ) : (
-                          <span className="text-amber-400 font-medium italic">Pending Approval</span>
-                        )}
-                        {canAssignResources && !isDeleted && !['COMPLETED', 'REJECTED', 'CANCELLED'].includes(task.status) && (
-                          <button
-                            onClick={() => {
-                              setInlineDeadline(task.plannedEndDate ? task.plannedEndDate.split('T')[0] : '');
-                              setIsEditingDeadline(true);
-                            }}
-                            className="text-[10px] font-semibold text-primary-400 hover:text-primary-300 transition-colors bg-primary-500/10 hover:bg-primary-500/20 border border-primary-500/20 px-2 py-0.5 rounded-md"
-                          >
-                            Edit
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="date"
-                          value={inlineDeadline}
-                          onChange={(e) => setInlineDeadline(e.target.value)}
-                          className="bg-gray-900 border border-gray-700 rounded-md px-2 py-1 text-xs text-white focus:outline-none focus:border-primary-500 transition-colors w-[130px]"
-                        />
-                        <button
-                          onClick={async () => {
-                            if (!inlineDeadline) {
-                              setError('Please select a deadline date.');
-                              return;
-                            }
-                            setSavingDeadline(true);
-                            setError('');
-                            try {
-                              const updated = await updateTaskDetails(task.id, {
-                                plannedEndDate: inlineDeadline,
-                              });
-                              setIsEditingDeadline(false);
-                              if (onUpdated) onUpdated(updated);
-                            } catch (err: any) {
-                              setError(err?.response?.data?.error || 'Failed to update deadline.');
-                            } finally {
-                              setSavingDeadline(false);
-                            }
-                          }}
-                          disabled={savingDeadline}
-                          className="text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 transition-colors bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 px-2 py-0.5 rounded-md disabled:opacity-50"
-                        >
-                          {savingDeadline ? '...' : 'Save'}
-                        </button>
-                        <button
-                          onClick={() => setIsEditingDeadline(false)}
-                          className="text-[10px] font-semibold text-gray-400 hover:text-gray-300 transition-colors"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Status History Timeline & Audit Log Tabs */}
-            <div>
-              <div className="flex items-center gap-4 border-b border-gray-800 pb-3 mb-4">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('timeline')}
-                  className={`text-sm font-semibold uppercase tracking-wider flex items-center gap-2 pb-1 transition-colors border-b-2 ${activeTab === 'timeline'
-                      ? 'text-primary-400 border-primary-500'
-                      : 'text-gray-400 border-transparent hover:text-gray-200'
-                    }`}
-                >
-                  <Clock size={16} /> Workflow Timeline
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('audit')}
-                  className={`text-sm font-semibold uppercase tracking-wider flex items-center gap-2 pb-1 transition-colors border-b-2 ${activeTab === 'audit'
-                      ? 'text-primary-400 border-primary-500'
-                      : 'text-gray-400 border-transparent hover:text-gray-200'
-                    }`}
-                >
-                  <Users size={16} /> Audit Trail
-                </button>
-              </div>
-
-              {activeTab === 'timeline' ? (
-                <div className="space-y-6 relative before:absolute before:inset-y-0 before:left-2.5 before:w-[2px] before:bg-gray-800 ml-1">
-                  {task.statusHistory && task.statusHistory.length > 0 ? (
-                    task.statusHistory.map((history: any, i: number) => {
-                      const prevLabel = STATUSES.find(s => s.value === history.previousStatus)?.label || history.previousStatus || "Draft";
-                      const newLabel = STATUSES.find(s => s.value === history.newStatus)?.label || history.newStatus;
-                      const actorName = history.actor ? getUserDisplayName(history.actor) : (history.changedByName || 'System / Author');
-                      const actorRole = history.actor?.role ? history.actor.role : (history.changedByRole || 'System');
-
-                      return (
-                        <div key={i} className="relative pl-7 text-sm group animate-in slide-in-from-left duration-200">
-                          {/* Bullet indicator */}
-                          <div className="absolute left-[3px] top-1.5 w-4 h-4 rounded-full bg-primary-600 border-4 border-gray-900 group-hover:bg-primary-500 transition-colors shadow-[0_0_8px_rgba(59,130,246,0.3)] -translate-x-1" />
-
-                          <div className="bg-gray-800/40 rounded-xl p-4 border border-gray-800/80 hover:border-gray-700/80 transition-all space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-500 font-medium">
-                              <span className="text-gray-400 font-semibold truncate max-w-[200px]" title={task.title}>Patch: {task.title}</span>
-                              <span className="font-mono text-gray-400">{new Date(history.createdAt).toLocaleString()}</span>
-                            </div>
-
-                            <div className="text-gray-200 font-semibold flex items-center gap-2 flex-wrap">
-                              <span className="text-gray-500 text-xs font-normal bg-gray-900 px-2 py-0.5 rounded border border-gray-800">{prevLabel}</span>
-                              <span className="text-gray-500">→</span>
-                              <span className="text-primary-400 font-bold bg-primary-500/10 px-2 py-0.5 rounded border border-primary-500/20">{newLabel}</span>
-                            </div>
-
-                            <div className="flex items-center gap-2 text-xs text-gray-300">
-                              <span className="font-medium text-gray-200">{actorName}</span>
-                              <span className="text-[10px] text-primary-300 font-bold bg-primary-500/10 border border-primary-500/20 px-1.5 py-0.2 rounded uppercase tracking-wider">{actorRole}</span>
-                            </div>
-
-                            {history.reason && (
-                              <p className="text-xs text-gray-400 italic bg-gray-900/60 px-3 py-2 rounded-lg border border-gray-800/60 mt-1">
-                                "{history.reason}"
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <p className="text-sm text-gray-500 pl-6 italic">No timeline available.</p>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-6 relative before:absolute before:inset-y-0 before:left-2.5 before:w-[2px] before:bg-gray-800 ml-1">
-                  {task.auditLogs && task.auditLogs.length > 0 ? (
-                    task.auditLogs.map((log: any, i: number) => {
-                      const actorName = log.actor ? getUserDisplayName(log.actor) : 'System / Author';
-                      const actorRole = log.actor?.role ? log.actor.role : 'System';
-
-                      return (
-                        <div key={i} className="relative pl-7 text-sm group animate-in slide-in-from-left duration-200">
-                          {/* Bullet indicator */}
-                          <div className="absolute left-[3px] top-1.5 w-4 h-4 rounded-full bg-yellow-600 border-4 border-gray-900 group-hover:bg-yellow-500 transition-colors shadow-[0_0_8px_rgba(202,138,4,0.3)] -translate-x-1" />
-
-                          <div className="bg-gray-800/40 rounded-xl p-4 border border-gray-800/80 hover:border-gray-700/80 transition-all space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-500 font-medium">
-                              <span className="text-gray-400 font-semibold truncate max-w-[200px]" title={task.title}>Field: {log.fieldChanged}</span>
-                              <span className="font-mono text-gray-400">{new Date(log.changedAt).toLocaleString()}</span>
-                            </div>
-
-                            <div className="text-gray-200 font-medium space-y-1">
-                              {log.oldValue && (
-                                <div className="text-xs text-gray-400">
-                                  <span className="text-gray-500">Old Value:</span> <span className="bg-gray-900 px-1 py-0.5 rounded border border-gray-800 font-mono text-[11px]">{log.oldValue}</span>
-                                </div>
-                              )}
-                              {log.newValue && (
-                                <div className="text-xs text-gray-200">
-                                  <span className="text-gray-500">New Value:</span> <span className="bg-primary-500/10 text-primary-300 px-1 py-0.5 rounded border border-primary-500/20 font-mono text-[11px]">{log.newValue}</span>
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-2 text-xs text-gray-300">
-                              <span className="font-medium text-gray-200">{actorName}</span>
-                              <span className="text-[10px] text-yellow-500 font-bold bg-yellow-500/10 border border-yellow-500/20 px-1.5 py-0.2 rounded uppercase tracking-wider">{actorRole}</span>
-                            </div>
-
-                            {log.reason && (
-                              <p className="text-xs text-gray-400 italic bg-gray-900/60 px-3 py-2 rounded-lg border border-gray-800/60 mt-1">
-                                "{log.reason}"
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <p className="text-sm text-gray-500 pl-6 italic">No audit trail available.</p>
-                  )}
-                </div>
-              )}
-            </div>
-
           </div>
         </div>
       </div>
+
+      {/* File Preview Modal */}
+      <FilePreviewModal
+        isOpen={!!previewFile}
+        onClose={() => setPreviewFile(null)}
+        file={previewFile}
+      />
     </div>
   );
 }
+

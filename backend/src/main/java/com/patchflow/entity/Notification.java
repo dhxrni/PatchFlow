@@ -30,6 +30,7 @@ public class Notification {
     @Column(name = "message", nullable = false, columnDefinition = "text")
     private String message;
 
+    @Builder.Default
     @Column(name = "read", nullable = false)
     @JdbcTypeCode(SqlTypes.TINYINT)
     private boolean read = false;
@@ -37,6 +38,9 @@ public class Notification {
     @Builder.Default
     @Column(name = "createdAt", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
+
+    @Column(name = "dismissedAt")
+    private Instant dismissedAt;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "userId", insertable = false, updatable = false)

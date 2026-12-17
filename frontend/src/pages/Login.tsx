@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/authStore";
 import api from "../api/client";
 import { submitAccessRequest } from "../api/accountRequests";
+import { usePasswordPeek } from "../hooks/usePasswordPeek";
 import logo from "../assets/logo.png";
 import {
   Eye, EyeOff, X, ChevronLeft,
@@ -48,8 +49,8 @@ const ROLE_CARDS: RoleCard[] = [
 function RequestAccessPanel({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<PanelStep>("role");
   const [selectedRole, setSelectedRole] = useState<Role | null>(null);
-  const [showPwd, setShowPwd] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
+  const { visible: showPwd, reveal: revealPwd } = usePasswordPeek();
+  const { visible: showConfirm, reveal: revealConfirm } = usePasswordPeek();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -275,7 +276,7 @@ function RequestAccessPanel({ onClose }: { onClose: () => void }) {
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPwd((v) => !v)}
+                    onClick={revealPwd}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
                   >
                     {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -305,7 +306,7 @@ function RequestAccessPanel({ onClose }: { onClose: () => void }) {
                   />
                   <button
                     type="button"
-                    onClick={() => setShowConfirm((v) => !v)}
+                    onClick={revealConfirm}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
                   >
                     {showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -385,7 +386,7 @@ function RequestAccessPanel({ onClose }: { onClose: () => void }) {
 export function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [showPwd, setShowPwd] = useState(false);
+  const { visible: showPwd, reveal: revealPwd } = usePasswordPeek();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPanel, setShowPanel] = useState(false);
@@ -477,7 +478,7 @@ export function Login() {
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPwd((v) => !v)}
+                    onClick={revealPwd}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
                   >
                     {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}

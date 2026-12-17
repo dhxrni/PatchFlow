@@ -30,6 +30,7 @@ public class Project {
     @Column(name = "description")
     private String description;
 
+    @Builder.Default
     @Column(name = "isActive", nullable = false)
     @JdbcTypeCode(SqlTypes.TINYINT)
     private boolean isActive = true;

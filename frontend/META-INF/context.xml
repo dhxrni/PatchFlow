@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Forces Tomcat to serve this WAR at /patchflowui regardless of the WAR filename -->
+<Context path="/patchflowui" />

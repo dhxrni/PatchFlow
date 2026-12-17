@@ -31,30 +31,11 @@
   --gray-300: #334155;
   --gray-200: #1e293b;
   --gray-100: #0f172a;
-  --gray-950: #020617;
+  --gray-950: #ffffff;
   --white-color: #0f172a;
   --primary-500: #0d4a85;
   --primary-600: #073461;
   --accent-400: #ff9933;
-}
-
-:root.theme-black {
-  --gray-900: #000000;
-  --gray-850: #030303;
-  --gray-800: #08080a;
-  --gray-750: #101012;
-  --gray-700: #18181b;
-  --gray-600: #3f3f46;
-  --gray-500: #71717a;
-  --gray-400: #a1a1aa;
-  --gray-300: #cbd5e1;
-  --gray-200: #e4e4e7;
-  --gray-100: #f4f4f5;
-  --gray-950: #000000;
-  --white-color: #ffffff;
-  --primary-500: #ff9933;
-  --primary-600: #cc7014;
-  --accent-400: #138808;
 }
 
 @theme {
@@ -138,6 +119,7 @@
   .glass {
     @apply bg-gray-800/80 backdrop-blur-md border border-gray-700/50;
   }
+
   .glass-card {
     @apply bg-gray-800/80 backdrop-blur-md border border-gray-700/50 rounded-xl shadow-xl shadow-black/20;
   }
@@ -145,8 +127,15 @@
 
 /* Dashboard animations */
 @keyframes pulse-glow {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.5;
+  }
 }
 
 @keyframes fade-slide-up {
@@ -154,6 +143,7 @@
     opacity: 0;
     transform: translateY(12px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -161,13 +151,23 @@
 }
 
 @keyframes donut-fill {
-  from { stroke-dashoffset: var(--circumference); }
-  to   { stroke-dashoffset: var(--dash-offset);   }
+  from {
+    stroke-dashoffset: var(--circumference);
+  }
+
+  to {
+    stroke-dashoffset: var(--dash-offset);
+  }
 }
 
 @keyframes shimmer {
-  0%   { background-position: -200% 0; }
-  100% { background-position: 200% 0;  }
+  0% {
+    background-position: -200% 0;
+  }
+
+  100% {
+    background-position: 200% 0;
+  }
 }
 
 .animate-pulse-glow {
@@ -182,32 +182,130 @@
   animation: donut-fill 1.2s ease-out forwards;
 }
 
-.stagger-1 { animation-delay: 0.05s; }
-.stagger-2 { animation-delay: 0.10s; }
-.stagger-3 { animation-delay: 0.15s; }
-.stagger-4 { animation-delay: 0.20s; }
-.stagger-5 { animation-delay: 0.25s; }
-.stagger-6 { animation-delay: 0.30s; }
-.stagger-7 { animation-delay: 0.35s; }
-.stagger-8 { animation-delay: 0.40s; }
-.stagger-9 { animation-delay: 0.45s; }
-.stagger-10 { animation-delay: 0.50s; }
-.stagger-11 { animation-delay: 0.55s; }
+.stagger-1 {
+  animation-delay: 0.05s;
+}
 
-/* Custom scrollbar */
+.stagger-2 {
+  animation-delay: 0.10s;
+}
+
+.stagger-3 {
+  animation-delay: 0.15s;
+}
+
+.stagger-4 {
+  animation-delay: 0.20s;
+}
+
+.stagger-5 {
+  animation-delay: 0.25s;
+}
+
+.stagger-6 {
+  animation-delay: 0.30s;
+}
+
+.stagger-7 {
+  animation-delay: 0.35s;
+}
+
+.stagger-8 {
+  animation-delay: 0.40s;
+}
+
+.stagger-9 {
+  animation-delay: 0.45s;
+}
+
+.stagger-10 {
+  animation-delay: 0.50s;
+}
+
+.stagger-11 {
+  animation-delay: 0.55s;
+}
+
+/* Custom scrollbar & Global visible scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.32);
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.52);
+}
+
 .custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
+
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
 }
+
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
 }
+
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.58);
+}
+
+/* Firefox support for dark mode */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.32) rgba(255, 255, 255, 0.06);
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.35) rgba(255, 255, 255, 0.08);
+}
+
+/* Light theme scrollbars */
+:root.theme-white ::-webkit-scrollbar-track,
+.theme-white ::-webkit-scrollbar-track,
+:root.theme-white .custom-scrollbar::-webkit-scrollbar-track,
+.theme-white .custom-scrollbar::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+:root.theme-white ::-webkit-scrollbar-thumb,
+.theme-white ::-webkit-scrollbar-thumb,
+:root.theme-white .custom-scrollbar::-webkit-scrollbar-thumb,
+.theme-white .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+:root.theme-white ::-webkit-scrollbar-thumb:hover,
+.theme-white ::-webkit-scrollbar-thumb:hover,
+:root.theme-white .custom-scrollbar::-webkit-scrollbar-thumb:hover,
+.theme-white .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+:root.theme-white *,
+.theme-white *,
+:root.theme-white .custom-scrollbar,
+.theme-white .custom-scrollbar {
+  scrollbar-color: rgba(0, 0, 0, 0.32) rgba(0, 0, 0, 0.08);
 }
 
 /* Request Access slide-in panel */
@@ -216,6 +314,7 @@
     transform: translateX(100%);
     opacity: 0;
   }
+
   to {
     transform: translateX(0);
     opacity: 1;

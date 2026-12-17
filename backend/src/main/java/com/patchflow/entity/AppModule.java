@@ -31,6 +31,7 @@ public class AppModule {
     @Column(name = "description")
     private String description;
 
+    @Builder.Default
     @Column(name = "isActive", nullable = false)
     @JdbcTypeCode(SqlTypes.TINYINT)
     private boolean isActive = true;
@@ -43,8 +44,7 @@ public class AppModule {
     @Builder.Default
     private List<Task> tasks = new ArrayList<>();
 
-    @ManyToMany
-    @JoinTable(name = "change_req_UserModules", joinColumns = @JoinColumn(name = "A"), inverseJoinColumns = @JoinColumn(name = "B"))
+    @ManyToMany(mappedBy = "modules")
     @Builder.Default
     private List<User> users = new ArrayList<>();
 

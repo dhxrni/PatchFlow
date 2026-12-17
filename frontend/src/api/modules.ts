@@ -54,6 +54,11 @@ export const updateModule = async (moduleId: string, payload: { name?: string; d
   return res.data;
 };
 
+export const updateModuleUsers = async (moduleId: string, userIds: string[]): Promise<Module> => {
+  const res = await api.put(`/modules/${moduleId}/users`, { userIds });
+  return res.data;
+};
+
 export const getModuleHierarchy = async (): Promise<ModuleHierarchy[]> => {
   const res = await api.get('/modules/hierarchy');
   return res.data;

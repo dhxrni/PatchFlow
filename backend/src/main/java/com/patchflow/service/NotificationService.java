@@ -41,7 +41,7 @@ public class NotificationService {
     }
 
     public List<Notification> getUserNotifications(String userId) {
-        return notificationRepository.findByUserIdOrderByCreatedAtDesc(userId);
+        return notificationRepository.findByUserIdAndDismissedAtIsNullOrderByCreatedAtDesc(userId);
     }
 
     public Notification markAsRead(String notificationId, String userId) {
@@ -56,7 +56,6 @@ public class NotificationService {
 
     @org.springframework.transaction.annotation.Transactional
     public void clearAllNotifications(String userId) {
-        List<Notification> userNotifications = notificationRepository.findByUserIdOrderByCreatedAtDesc(userId);
-        notificationRepository.deleteAll(userNotifications);
+        notificationRepository.dismissAllByUserId(userId);
     }
 }

@@ -8,6 +8,7 @@ export interface User {
   name: string;
   role: string;
   designation?: string;
+  phone?: string;
   isActive?: boolean;
   modules?: Module[];
 }
@@ -18,6 +19,7 @@ export interface CreateUserPayload {
   name: string;
   role: string;
   designation?: string;
+  phone?: string;
 }
 
 export interface UpdateUserPayload {
@@ -26,19 +28,24 @@ export interface UpdateUserPayload {
   password?: string;
   designation?: string;
   role?: string;
+  phone?: string;
 }
 
-export const getUsers = async (role?: string, includeModules = false): Promise<User[]> => {
+export const getUsers = async (role?: string, includeModules = false, includeInactive = false): Promise<User[]> => {
   const params = new URLSearchParams();
   if (role) params.set('role', role);
   if (includeModules) params.set('includeModules', 'true');
+  if (includeInactive) params.set('includeInactive', 'true');
   const query = params.toString();
   const res = await api.get(`/users${query ? `?${query}` : ''}`);
   return res.data;
 };
 
-export const getAllUsers = async (): Promise<User[]> => {
-  const res = await api.get('/users?includeInactive=true');
+export const getAllUsers = async (includeModules = true): Promise<User[]> => {
+  const params = new URLSearchParams();
+  params.set('includeInactive', 'true');
+  if (includeModules) params.set('includeModules', 'true');
+  const res = await api.get(`/users?${params.toString()}`);
   return res.data;
 };
 

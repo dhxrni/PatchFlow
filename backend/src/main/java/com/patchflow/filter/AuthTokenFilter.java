@@ -47,19 +47,24 @@ public class AuthTokenFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
 
         String authHeader = request.getHeader("Authorization");
+        System.out.println("[DEBUG AuthTokenFilter] Method: " + request.getMethod() + " URI: " + request.getRequestURI() + " AuthHeader: " + (authHeader != null ? "PRESENT" : "MISSING"));
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             String token = authHeader.substring(7);
             String tokenHash = sha256(token);
             
             Optional<Session> sessionOpt = sessionRepository.findByTokenHash(tokenHash);
+            System.out.println("[DEBUG AuthTokenFilter] Session present: " + sessionOpt.isPresent());
             if (sessionOpt.isPresent()) {
                 Session session = sessionOpt.get();
-                if (session.getExpiresAt().isAfter(Instant.now())) {
+                boolean valid = session.getExpiresAt().isAfter(Instant.now());
+                System.out.println("[DEBUG AuthTokenFilter] Session valid: " + valid);
+                if (valid) {
                     Optional<User> userOpt = userRepository.findById(session.getUserId());
+                    System.out.println("[DEBUG AuthTokenFilter] User present: " + userOpt.isPresent());
                     if (userOpt.isPresent() && userOpt.get().isActive()) {
                         User user = userOpt.get();
+                        System.out.println("[DEBUG AuthTokenFilter] Authenticated user: " + user.getUsername() + " Role: " + user.getRole() + " ID: " + user.getUserId());
 
-                        // Populate Spring Security context so that .anyRequest().authenticated() passes
                         List<SimpleGrantedAuthority> authorities = Collections.singletonList(
                                 new SimpleGrantedAuthority("ROLE_" + user.getRole()));
                         UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
@@ -67,7 +72,6 @@ public class AuthTokenFilter extends OncePerRequestFilter {
                         SecurityContextHolder.getContext().setAuthentication(auth);
 
                         request.setAttribute(USER_ATTR, user);
-                        // Fire-and-forget cleanup of expired sessions
                         try {
                             sessionRepository.deleteExpiredByUserId(user.getUserId(), Instant.now());
                         } catch (Exception ignored) {}

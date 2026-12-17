@@ -4,6 +4,7 @@ import api from '../api/client';
 import { createTask } from '../api/tasks';
 import type { Module, TaskUser } from '../api/tasks';
 import { useAuthStore } from '../store/authStore';
+import SearchableUserSelector from './SearchableUserSelector';
 
 interface CreatePatchModalProps {
   open: boolean;
@@ -50,14 +51,13 @@ function generateChangeId(): string {
 }
 
 const CHANGE_TYPES = [
-  { value: 'MODIFY', label: 'Modify' },
+  { value: 'MODIFY', label: 'Enhanced Development' },
   { value: 'NEW_DEVELOPMENT', label: 'New Development' },
   { value: 'BUG_FIX', label: 'Bug Fix' },
 ];
 
 export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalProps) {
   const currentUser = useAuthStore((state) => state.user);
-  const currentUserPhone = useAuthStore((state) => state.user?.phone);
   const isClient = currentUser?.role === 'CLIENT';
 
   // Change ID (auto-generated on open)
@@ -71,9 +71,6 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
   const [descType, setDescType]       = useState('MODIFY');
   const [descComments, setDescComments] = useState('');
 
-  // Client phone
-  const [clientPhone, setClientPhone] = useState('');
-  
   // Requested Deadline (for Client)
   const [requestedDeadline, setRequestedDeadline] = useState('');
 
@@ -88,7 +85,10 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
   const [dateGiven, setDateGiven]         = useState(new Date().toISOString().split('T')[0]);
   const [plannedStartDate, setPlannedStartDate] = useState('');
   const [plannedEndDate, setPlannedEndDate]     = useState('');
-  const [selectedFile, setSelectedFile]         = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+
+  // ... (handled in state)
+
 
   const [modules, setModules] = useState<Module[]>([]);
   const [users, setUsers]     = useState<TaskUser[]>([]);
@@ -112,12 +112,6 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
       .finally(() => setLoading(false));
   }, [open]);
 
-  useEffect(() => {
-    if (isClient) {
-      setClientPhone(currentUserPhone || '');
-    }
-  }, [isClient, currentUserPhone]);
-
   const managerUsers   = users.filter((u) => u.role === 'MANAGER' || u.role === 'SUPER_ADMIN');
   const developerUsers = users.filter((u) => u.role === 'DEVELOPER');
   const testerUsers    = users.filter((u) => u.role === 'TESTER');
@@ -128,9 +122,8 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
   /** Serialize 3-part description into a single string */
   const buildDescription = () => {
     const typeLabel = CHANGE_TYPES.find(t => t.value === descType)?.label || descType;
-    const phonePart = clientPhone.trim() ? `\n[CLIENT_PHONE: ${clientPhone.trim()}]` : '';
     const deadlinePart = requestedDeadline.trim() ? `\n[CLIENT_DEADLINE: ${requestedDeadline.trim()}]` : '';
-    return `[CHANGE_ID: ${changeId}] [TYPE: ${typeLabel}]\n[DESC: ${descTitle.trim()}]\n${descComments.trim()}${phonePart}${deadlinePart}`;
+    return `[CHANGE_ID: ${changeId}] [TYPE: ${typeLabel}]\n[DESC: ${descTitle.trim()}]\n${descComments.trim()}${deadlinePart}`;
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -166,14 +159,6 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
       return;
     }
 
-    // Validate clientPhone if provided: must be exactly 10 digits
-    if (!isInternal && (isClient || clientId) && clientPhone.trim()) {
-      if (!/^\d{10}$/.test(clientPhone.trim())) {
-        setError('Client Phone Number must be exactly 10 digits.');
-        return;
-      }
-    }
-
     setSaving(true);
     try {
       const taskRes = await createTask({
@@ -194,15 +179,17 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
         isInternal,
       });
 
-      // Upload file if selected
-      if (selectedFile && taskRes?.id) {
-        const formData = new FormData();
-        formData.append('file', selectedFile);
-        await api.post(`/tasks/${taskRes.id}/attachments`, formData, {
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        });
+      // Upload files if selected
+      if (selectedFiles.length > 0 && taskRes?.id) {
+        for (const file of selectedFiles) {
+          const formData = new FormData();
+          formData.append('file', file);
+          await api.post(`/tasks/${taskRes.id}/attachments`, formData, {
+            headers: {
+              'Content-Type': 'multipart/form-data',
+            },
+          });
+        }
       }
 
       // Reset form
@@ -210,7 +197,6 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
       setDescTitle('');
       setDescType('MODIFY');
       setDescComments('');
-      setClientPhone('');
       setClientId('');
       setIsInternal(false);
       setModuleId('');
@@ -223,7 +209,7 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
       setPlannedStartDate('');
       setPlannedEndDate('');
       setRequestedDeadline('');
-      setSelectedFile(null);
+      setSelectedFiles([]);
       onCreated?.();
       onClose();
     } catch (err: any) {
@@ -239,40 +225,15 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
     allUsersOfRole: TaskUser[],
     selectedIds: string[],
     setSelectedIds: (ids: string[]) => void
-  ) => {
-    const handleToggle = (id: string) => {
-      if (selectedIds.includes(id)) {
-        setSelectedIds(selectedIds.filter((x) => x !== id));
-      } else {
-        setSelectedIds([...selectedIds, id]);
-      }
-    };
-
-    return (
-      <div className="space-y-2">
-        <span className="block text-sm text-gray-400 font-medium">{label}</span>
-        <div className="max-h-36 overflow-y-auto rounded-2xl border border-gray-750 bg-gray-850 p-2.5 space-y-1.5 scrollbar-thin scrollbar-thumb-gray-800 scrollbar-track-transparent">
-          {allUsersOfRole.length === 0 && (
-            <div className="text-xs text-gray-500 p-1">No users found.</div>
-          )}
-          {allUsersOfRole.map((user) => (
-            <label
-              key={user.id || user.userId}
-              className="flex items-center gap-2.5 text-sm text-white cursor-pointer hover:bg-gray-800/60 px-2 py-1 rounded-xl transition-colors"
-            >
-              <input
-                type="checkbox"
-                checked={selectedIds.includes(user.id || user.userId || '')}
-                onChange={() => handleToggle(user.id || user.userId || '')}
-                className="rounded border-gray-700 bg-gray-850 text-primary-500 focus:ring-0 focus:ring-offset-0 w-4 h-4 cursor-pointer"
-              />
-              <span className="truncate">{user.name || user.username}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-    );
-  };
+  ) => (
+    <SearchableUserSelector
+      label={label}
+      users={allUsersOfRole}
+      selectedIds={selectedIds}
+      onChange={setSelectedIds}
+      placeholder={`Search ${label.replace('*', '').trim().toLowerCase()}...`}
+    />
+  );
 
   if (!open) return null;
 
@@ -340,7 +301,6 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
                   setIsInternal(val);
                   if (val) {
                     setClientId('');
-                    setClientPhone('');
                   }
                 }}
                 className="w-4 h-4 rounded border-gray-700 text-primary-600 bg-gray-800 focus:ring-primary-500"
@@ -354,57 +314,17 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
           {/* Client Assignment & Phone */}
           {!isInternal && (
             <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
-              {!isClient ? (
-                <label className="space-y-2 text-sm text-gray-400">
-                  Client Assignment (Optional)
-                  <select
-                    value={clientId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setClientId(val);
-                      if (!val) {
-                        setClientPhone('');
-                      }
-                    }}
-                    className="w-full rounded-2xl border border-gray-700 bg-gray-800 px-4 py-3 text-white outline-none focus:border-primary-500"
-                  >
-                    <option value="">No Client (Internal Request)</option>
-                    {clientUsers.map((user) => (
-                      <option key={user.id || user.userId} value={user.id || user.userId}>
-                        {user.name || user.username || 'Unnamed'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <div className="space-y-2 text-sm text-gray-400">
-                  <span>Requesting Client</span>
-                  <div className="w-full rounded-2xl border border-gray-700/60 bg-gray-850 px-4 py-3 text-gray-300">
-                    {currentUser?.name || currentUser?.username}
-                  </div>
-                </div>
+              {!isClient && (
+                <SearchableUserSelector
+                  label="Client Assignment (Optional)"
+                  users={clientUsers}
+                  selectedIds={clientId ? [clientId] : []}
+                  onChange={(ids) => setClientId(ids[0] || '')}
+                  singleSelect
+                  emptyLabel="No Client (Internal Request)"
+                  placeholder="Search client..."
+                />
               )}
- 
-              <label className="space-y-2 text-sm text-gray-400">
-                Client Phone Number
-                {isClient ? (
-                  <div className="w-full rounded-2xl border border-gray-700/60 bg-gray-850 px-4 py-3 text-gray-300">
-                    {currentUserPhone || 'null'}
-                  </div>
-                ) : (
-                  <input
-                    type="tel"
-                    value={clientPhone}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, ''); // only allow digits
-                      if (val.length <= 10) setClientPhone(val);
-                    }}
-                    disabled={!clientId}
-                    className="w-full rounded-2xl border border-gray-700 bg-gray-800 px-4 py-3 text-white outline-none focus:border-primary-500 disabled:opacity-55 disabled:cursor-not-allowed placeholder-gray-500"
-                    placeholder={clientId ? "+91 XXXXX XXXXX" : "Select a client first"}
-                  />
-                )}
-              </label>
             </div>
           )}
 
@@ -509,34 +429,67 @@ export function CreatePatchModal({ open, onClose, onCreated }: CreatePatchModalP
             </label>
 
             <div className="space-y-2">
-              <span className="block text-sm text-gray-400 font-medium">Attach Document / File (Optional)</span>
-              <div className="flex items-center justify-between gap-3 bg-gray-850 border border-gray-700/60 rounded-2xl px-4 py-3">
-                <label className="flex items-center gap-2 cursor-pointer text-sm font-medium text-primary-400 hover:text-primary-300 transition-colors">
-                  <Paperclip size={16} />
-                  <span>Choose file...</span>
-                  <input
-                    type="file"
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files && e.target.files.length > 0) {
-                        setSelectedFile(e.target.files[0]);
-                      }
-                    }}
-                  />
-                </label>
-                {selectedFile ? (
-                  <div className="flex items-center gap-2 text-xs bg-gray-800/80 px-2.5 py-1 rounded-full border border-gray-700 max-w-[240px]">
-                    <span className="truncate text-gray-300 font-mono" title={selectedFile.name}>{selectedFile.name}</span>
+              <div className="flex items-center justify-between">
+                <span className="block text-sm text-gray-400 font-medium">Attach Documents / Files (Optional)</span>
+                {selectedFiles.length > 0 && (
+                  <span className="text-xs text-primary-400 font-medium">{selectedFiles.length} file(s) staged</span>
+                )}
+              </div>
+              <div className="bg-gray-850 border border-gray-700/60 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="flex items-center gap-2 cursor-pointer text-sm font-medium text-primary-400 hover:text-primary-300 transition-colors bg-primary-950/40 hover:bg-primary-900/40 border border-primary-800/50 px-3.5 py-2 rounded-xl">
+                    <Paperclip size={16} />
+                    <span>{selectedFiles.length > 0 ? 'Add More Files...' : 'Choose Files...'}</span>
+                    <input
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files && e.target.files.length > 0) {
+                          const newFiles = Array.from(e.target.files);
+                          setSelectedFiles((prev) => [...prev, ...newFiles]);
+                        }
+                      }}
+                    />
+                  </label>
+                  {selectedFiles.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedFile(null)}
-                      className="text-gray-500 hover:text-red-400 transition-colors p-0.5 rounded-full hover:bg-gray-700/50"
+                      onClick={() => setSelectedFiles([])}
+                      className="text-xs text-gray-500 hover:text-red-400 transition-colors"
                     >
-                      <X size={12} />
+                      Clear All
                     </button>
+                  )}
+                </div>
+
+                {selectedFiles.length > 0 ? (
+                  <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                    {selectedFiles.map((file, idx) => {
+                      const formattedSize = file.size > 1024 * 1024
+                        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+                        : `${(file.size / 1024).toFixed(0)} KB`;
+                      return (
+                        <div key={idx} className="flex items-center justify-between gap-2 text-xs bg-gray-800/80 px-3 py-2 rounded-xl border border-gray-700/70">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Paperclip size={14} className="text-gray-400 shrink-0" />
+                            <span className="truncate text-gray-200 font-mono" title={file.name}>{file.name}</span>
+                            <span className="text-[10px] text-gray-400 bg-gray-900 px-1.5 py-0.5 rounded border border-gray-700/50 shrink-0">{formattedSize}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-gray-500 hover:text-red-400 transition-colors p-1 rounded-lg hover:bg-gray-700/50 shrink-0"
+                            title="Remove file"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <span className="text-xs text-gray-500">No file selected</span>
+                  <p className="text-xs text-gray-500 italic">No files attached yet. You can attach PDFs, Word docs, images, logs, or code snippets.</p>
                 )}
               </div>
             </div>

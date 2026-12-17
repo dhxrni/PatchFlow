@@ -76,6 +76,8 @@ const STATUSES = [
   { value: 'DEPLOYMENT', label: 'Deployment' },
   { value: 'FINAL_TESTING_OF_PATCH', label: 'Final Testing of Patch' },
   { value: 'COMPLETED', label: 'Completed' },
+  { value: 'PENDING_CLIENT_ACK', label: 'Pending Client Acknowledgement' },
+  { value: 'ACKNOWLEDGED', label: 'Acknowledged' },
   { value: 'RETURNED_TO_DEVELOPER', label: 'Returned' },
   { value: 'REJECTED', label: 'Rejected' },
   { value: 'DELAYED', label: 'Delayed' },
@@ -91,6 +93,7 @@ export default function ReportsPage() {
   const [modules, setModules] = useState<Module[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   // Expanded row state for audit/comments
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
@@ -124,6 +127,7 @@ export default function ReportsPage() {
   // Fetch report data
   const fetchReportData = () => {
     setLoading(true);
+    setError('');
     const params: any = {
       view: viewPreset,
     };
@@ -145,6 +149,8 @@ export default function ReportsPage() {
       })
       .catch(err => {
         console.error("Failed to load reports", err);
+        setError(err?.response?.data?.error || 'Failed to load reports. Please try again.');
+        setTasks([]);
         setLoading(false);
       });
   };
@@ -283,8 +289,8 @@ export default function ReportsPage() {
               <button
                 onClick={() => setViewPreset('weekly')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${viewPreset === 'weekly'
-                    ? 'bg-primary-500 text-white shadow-lg'
-                    : 'text-gray-400 hover:text-white'
+                  ? 'bg-primary-500 text-white shadow-lg'
+                  : 'text-gray-400 hover:text-white'
                   }`}
               >
                 Weekly
@@ -292,8 +298,8 @@ export default function ReportsPage() {
               <button
                 onClick={() => setViewPreset('monthly')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${viewPreset === 'monthly'
-                    ? 'bg-primary-500 text-white shadow-lg'
-                    : 'text-gray-400 hover:text-white'
+                  ? 'bg-primary-500 text-white shadow-lg'
+                  : 'text-gray-400 hover:text-white'
                   }`}
               >
                 Monthly
@@ -301,8 +307,8 @@ export default function ReportsPage() {
               <button
                 onClick={() => setViewPreset('custom')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${viewPreset === 'custom'
-                    ? 'bg-primary-500 text-white shadow-lg'
-                    : 'text-gray-400 hover:text-white'
+                  ? 'bg-primary-500 text-white shadow-lg'
+                  : 'text-gray-400 hover:text-white'
                   }`}
               >
                 Custom Range
@@ -464,6 +470,16 @@ export default function ReportsPage() {
               <div className="w-8 h-8 rounded-full border-4 border-primary-500/20 border-t-primary-500 animate-spin" />
               <p className="text-sm text-gray-400 font-medium">Querying workflow reports...</p>
             </div>
+          ) : error ? (
+            <div className="text-center py-16">
+              <p className="text-sm text-red-400 font-semibold">{error}</p>
+              <button
+                onClick={fetchReportData}
+                className="mt-3 text-xs text-primary-400 hover:text-primary-300 font-medium transition-colors"
+              >
+                Retry
+              </button>
+            </div>
           ) : filteredTasks.length === 0 ? (
             <div className="text-center py-16">
               <Filter size={36} className="mx-auto text-gray-600 mb-3" />
@@ -543,10 +559,10 @@ export default function ReportsPage() {
                         </td>
                         <td className="px-6 py-4">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${task.status === 'COMPLETED'
-                              ? 'bg-green-500/10 text-green-400 border border-green-500/20'
-                              : task.status === 'IN_DEVELOPMENT'
-                                ? 'bg-primary-500/10 text-primary-400 border border-primary-500/20'
-                                : 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/20'
+                            ? 'bg-green-500/10 text-green-400 border border-green-500/20'
+                            : task.status === 'IN_DEVELOPMENT'
+                              ? 'bg-primary-500/10 text-primary-400 border border-primary-500/20'
+                              : 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/20'
                             }`}>
                             {getStatusLabel(task.status)}
                           </span>
@@ -572,8 +588,8 @@ export default function ReportsPage() {
                                 <button
                                   onClick={(e) => { e.stopPropagation(); setExpandedTab('comments'); }}
                                   className={`flex items-center gap-1.5 text-xs font-semibold pb-1 border-b-2 transition-colors ${expandedTab === 'comments'
-                                      ? 'text-primary-400 border-primary-500'
-                                      : 'text-gray-500 border-transparent hover:text-gray-300'
+                                    ? 'text-primary-400 border-primary-500'
+                                    : 'text-gray-500 border-transparent hover:text-gray-300'
                                     }`}
                                 >
                                   <MessageSquare size={12} />
@@ -582,8 +598,8 @@ export default function ReportsPage() {
                                 <button
                                   onClick={(e) => { e.stopPropagation(); setExpandedTab('history'); }}
                                   className={`flex items-center gap-1.5 text-xs font-semibold pb-1 border-b-2 transition-colors ${expandedTab === 'history'
-                                      ? 'text-primary-400 border-primary-500'
-                                      : 'text-gray-500 border-transparent hover:text-gray-300'
+                                    ? 'text-primary-400 border-primary-500'
+                                    : 'text-gray-500 border-transparent hover:text-gray-300'
                                     }`}
                                 >
                                   <RotateCcw size={12} />
@@ -592,29 +608,31 @@ export default function ReportsPage() {
                               </div>
 
                               {expandedTab === 'comments' ? (
-                                <div className="space-y-2 max-h-48 overflow-y-auto pr-2">
+                                <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-2">
                                   {task.comments && task.comments.length > 0 ? (
-                                    task.comments.map((comment, idx) => (
-                                      <div key={idx} className="flex gap-2 bg-gray-800/50 rounded-lg p-3 border border-gray-700/50">
-                                        <div className="w-6 h-6 rounded-full bg-gray-700 flex items-center justify-center text-[10px] font-bold text-white shrink-0">
-                                          {(comment.authorName || comment.user?.name || 'U')[0].toUpperCase()}
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                          <div className="flex items-center gap-2 flex-wrap mb-1">
-                                            <span className="text-xs font-semibold text-gray-200">
-                                              {comment.authorName || comment.user?.name || 'User'}
-                                            </span>
-                                            <span className="text-[10px] text-primary-300 bg-primary-500/10 px-1.5 py-0.5 rounded border border-primary-500/20 uppercase font-semibold">
-                                              {comment.authorRole || comment.user?.role || 'User'}
-                                            </span>
-                                            <span className="text-[10px] text-gray-500 font-mono">
-                                              {new Date(comment.createdAt).toLocaleString()}
-                                            </span>
+                                    [...task.comments]
+                                      .sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+                                      .map((comment, idx) => (
+                                        <div key={idx} className="flex gap-2 bg-gray-800/50 rounded-lg p-3 border border-gray-700/50">
+                                          <div className="w-6 h-6 rounded-full bg-gray-700 flex items-center justify-center text-[10px] font-bold text-white shrink-0">
+                                            {(comment.authorName || comment.user?.name || 'U')[0].toUpperCase()}
                                           </div>
-                                          <p className="text-xs text-gray-300">{comment.content}</p>
+                                          <div className="flex-1 min-w-0">
+                                            <div className="flex items-center gap-2 flex-wrap mb-1">
+                                              <span className="text-xs font-semibold text-gray-200">
+                                                {comment.authorName || comment.user?.name || 'User'}
+                                              </span>
+                                              <span className="text-[10px] text-primary-300 bg-primary-500/10 px-1.5 py-0.5 rounded border border-primary-500/20 uppercase font-semibold">
+                                                {comment.authorRole || comment.user?.role || 'User'}
+                                              </span>
+                                              <span className="text-[10px] text-gray-500 font-mono">
+                                                {new Date(comment.createdAt).toLocaleString()}
+                                              </span>
+                                            </div>
+                                            <p className="text-xs text-gray-300">{comment.content}</p>
+                                          </div>
                                         </div>
-                                      </div>
-                                    ))
+                                      ))
                                   ) : (
                                     <p className="text-xs text-gray-500 italic py-2 text-center">No comments for this change.</p>
                                   )}

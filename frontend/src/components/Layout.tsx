@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, CheckSquare, LogOut, Bell, Layers, Users, Share2, BarChart3, Shield, Sun, Moon, ClipboardList, Palette, Settings, Menu, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, LogOut, Bell, Layers, Users, Share2, BarChart3, Shield, Sun, ClipboardList, Palette, Settings, Menu, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import api from '../api/client';
 import logo from '../assets/logo.png';
@@ -130,7 +130,7 @@ function Sidebar({ isCollapsed, isMobileOpen, onToggleCollapse, onCloseMobile }:
 }
 
 interface TopbarProps {
-  theme: 'blue' | 'white' | 'black';
+  theme: 'blue' | 'white';
   onThemeToggle: () => void;
   onOpenMobileSidebar: () => void;
 }
@@ -211,7 +211,6 @@ function Topbar({ theme, onThemeToggle, onOpenMobileSidebar }: TopbarProps) {
         >
           {theme === 'blue' && <Palette size={20} className="text-primary-400" />}
           {theme === 'white' && <Sun size={20} className="text-amber-500" />}
-          {theme === 'black' && <Moon size={20} className="text-purple-400" />}
           <span className="text-xs font-semibold capitalize hidden sm:inline">{theme}</span>
         </button>
 
@@ -308,11 +307,11 @@ function Topbar({ theme, onThemeToggle, onOpenMobileSidebar }: TopbarProps) {
 }
 
 export function Layout() {
-  const [theme, setTheme] = useState<'blue' | 'white' | 'black'>(() => {
+  const [theme, setTheme] = useState<'blue' | 'white'>(() => {
     const saved = localStorage.getItem('theme');
-    if (saved === 'white' || saved === 'black' || saved === 'blue') return saved;
+    if (saved === 'white' || saved === 'blue') return saved;
     if (saved === 'light') return 'white';
-    if (saved === 'dark') return 'blue';
+    // 'dark'/'black' were old/removed theme values — fall back to default
     return 'blue';
   });
 
@@ -324,11 +323,9 @@ export function Layout() {
 
   useEffect(() => {
     const doc = document.documentElement;
-    doc.classList.remove('theme-blue', 'theme-white', 'theme-black', 'light');
+    doc.classList.remove('theme-blue', 'theme-white', 'light');
     if (theme === 'white') {
       doc.classList.add('theme-white', 'light');
-    } else if (theme === 'black') {
-      doc.classList.add('theme-black');
     } else {
       doc.classList.add('theme-blue');
     }
@@ -336,11 +333,7 @@ export function Layout() {
   }, [theme]);
 
   const toggleTheme = () => {
-    setTheme(prev => {
-      if (prev === 'blue') return 'white';
-      if (prev === 'white') return 'black';
-      return 'blue';
-    });
+    setTheme(prev => (prev === 'blue' ? 'white' : 'blue'));
   };
 
   const toggleSidebarCollapse = () => {

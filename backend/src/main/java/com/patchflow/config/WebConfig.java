@@ -18,28 +18,29 @@ import java.util.List;
 @RequiredArgsConstructor
 public class WebConfig implements WebMvcConfigurer {
 
-    @Value("${app.upload-dir:C:/PatchFlow/uploads}")
+    @Value("${app.upload-dir:D:/soft/upcl/office 2/patchflow-v2/backend/uploads}")
     private String uploadDir;
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        String path = uploadDir;
+        String resourceLocation;
         try {
-            java.io.File dir = new java.io.File(path);
+            java.nio.file.Path dirPath = java.nio.file.Paths.get(uploadDir).toAbsolutePath().normalize();
+            java.io.File dir = dirPath.toFile();
             if (!dir.exists()) {
                 dir.mkdirs();
             }
+            resourceLocation = dirPath.toUri().toString();
         } catch (Exception e) {
             System.err.println("Could not create upload directory: " + e.getMessage());
+            String normalized = uploadDir.replace("\\", "/");
+            resourceLocation = (normalized.startsWith("file:") ? normalized : "file:" + normalized);
         }
-        if (!path.endsWith("/")) {
-            path = path + "/";
-        }
-        if (!path.startsWith("file:")) {
-            path = "file:" + path;
+        if (!resourceLocation.endsWith("/")) {
+            resourceLocation = resourceLocation + "/";
         }
         registry.addResourceHandler("/uploads/**")
-                .addResourceLocations(path);
+                .addResourceLocations(resourceLocation);
     }
 
     @Value("${app.cors.allowed-origins:http://10.1.2.78:8082,http://localhost:5173}")

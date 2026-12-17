@@ -300,20 +300,76 @@ These configurations are required during compilation:
 
 ---
 
-## Deployment
+### Local vs Deployment Configuration (Switching Guide)
 
-### Backend WAR Deployment
-1. Generate the WAR archive using `mvn clean package`.
-2. Copy `patchflow-api-1.0.0.war` to the deployments directory of your JBoss WildFly application server (e.g. `standalone/deployments/`).
-3. Ensure the server contains database module configurations matching the target datasource.
-4. *JBoss Isolation*: The file `jboss-deployment-structure.xml` is pre-configured to disable the container's default JPA subsystems, forcing WildFly to use the packaged Hibernate library inside the WAR.
+When toggling PatchFlow between **Local Development** and **Production / Server Deployment**, exactly **3 files** need to be updated. Each file contains explicit comment markers (`── TOGGLE: Comment ONE, uncomment THE OTHER ──`) to make switching seamless.
 
-### Frontend Static Deployment
-1. Compile the frontend files using `npm run build` (ensure `VITE_API_URL` is set to point to the servlet's `/api` path on the server).
-2. Deploy the generated contents of `frontend/dist/` to a web server (e.g. Nginx, Apache, or JBoss web context).
-3. If deployed on the same server, set up routing patterns so that calls to `/patchflow-api-1.0.0/api/` map back to the backend context route.
+#### Quick Reference Table
+
+| Target Component | File Path | Local Setting | Deployment Setting |
+|---|---|---|---|
+| **Frontend Router** | [`frontend/src/App.tsx`](file:///d:/soft/upcl/office%202/patchflow-v2/frontend/src/App.tsx#L35) | `<BrowserRouter basename="/">` | `<BrowserRouter basename="/patchflowui">` |
+| **Vite Base Path** | [`frontend/vite.config.ts`](file:///d:/soft/upcl/office%202/patchflow-v2/frontend/vite.config.ts#L22) | `base: '/'` | `base: '/patchflowui/'` |
+| **Upload Storage** | [`backend/src/main/resources/application.yml`](file:///d:/soft/upcl/office%202/patchflow-v2/backend/src/main/resources/application.yml#L60) | `upload-dir: D:\soft\upcl\...` | `upload-dir: LOCATION/_XYZ` |
 
 ---
+
+#### Detailed File Modifications
+
+##### 1. Frontend App Router — [`frontend/src/App.tsx`](file:///d:/soft/upcl/office%202/patchflow-v2/frontend/src/App.tsx#L35)
+Controls the React Router URL base path.
+- **For Local Run:**
+  ```tsx
+  // LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
+  <BrowserRouter basename="/">
+  {/* DEPLOYMENT → uncomment below, comment the LOCAL RUN line */}
+  {/* <BrowserRouter basename="/patchflowui"> */}
+  ```
+- **For Deployment:**
+  ```tsx
+  // LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
+  // <BrowserRouter basename="/">
+  {/* DEPLOYMENT → uncomment below, comment the LOCAL RUN line */}
+  <BrowserRouter basename="/patchflowui">
+  ```
+
+##### 2. Vite Build Base URL — [`frontend/vite.config.ts`](file:///d:/soft/upcl/office%202/patchflow-v2/frontend/vite.config.ts#L22)
+Controls asset bundle paths (`js/css` assets) during `npm run build` or `npm run dev`.
+- **For Local Run:**
+  ```ts
+  // LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
+  base: '/',
+  // DEPLOYMENT → uncomment below, comment the LOCAL RUN line
+  // base: '/patchflowui/',
+  ```
+- **For Deployment:**
+  ```ts
+  // LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
+  // base: '/',
+  // DEPLOYMENT → uncomment below, comment the LOCAL RUN line
+  base: '/patchflowui/',
+  ```
+
+##### 3. Backend Upload Storage — [`backend/src/main/resources/application.yml`](file:///d:/soft/upcl/office%202/patchflow-v2/backend/src/main/resources/application.yml#L60)
+Defines where uploaded documents, PDFs, and attachments are physically stored on disk.
+- **For Local Run:**
+  ```yaml
+  # LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
+  upload-dir: D:\soft\upcl\office 2\patchflow-v2\backend\uploads
+  # DEPLOYMENT → uncomment below, comment the LOCAL RUN line
+  #upload-dir: LOCATION/_XYZ
+  ```
+- **For Deployment:**
+  ```yaml
+  # LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
+  #upload-dir: D:\soft\upcl\office 2\patchflow-v2\backend\uploads
+  # DEPLOYMENT → uncomment below, comment the LOCAL RUN line
+  upload-dir: LOCATION/_XYZ    # Replace LOCATION/_XYZ with the target server directory path provided by company
+  ```
+
+---
+
+
 
 ## MySQL Migration
 

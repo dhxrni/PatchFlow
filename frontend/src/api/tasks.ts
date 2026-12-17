@@ -171,3 +171,9 @@ export const updateTaskDetails = async (id: string, data: {
   const res = await api.patch(`/tasks/${id}/details`, data);
   return res.data;
 };
+
+export const deleteTaskAttachment = async (taskId: string, attachmentId: string): Promise<Task> => {
+  const res = await api.delete(`/tasks/${taskId}/attachments/${attachmentId}`);
+  return res.data;
+};
+

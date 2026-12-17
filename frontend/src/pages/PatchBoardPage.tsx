@@ -3,9 +3,10 @@ import { useTasks } from '../hooks/useTasks';
 import { PatchColumn } from '../components/patches/PatchColumn';
 import { PatchDetailsModal } from '../components/patches/PatchDetailsModal';
 import { CreatePatchModal } from '../components/CreatePatchModal';
+import { addTaskComment } from '../api/tasks';
 import type { Task } from '../api/tasks';
 import api from '../api/client';
-import { Clock, ShieldCheck, Send, PlayCircle, CheckCircle2, Search, Filter, Plus, Trash2 } from 'lucide-react';
+import { Clock, ShieldCheck, Send, PlayCircle, CheckCircle2, UserCheck, Search, Filter, Plus, Trash2 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 
 const COLUMNS = [
@@ -42,10 +43,18 @@ const COLUMNS = [
     bgClass: "bg-amber-500/10",
   },
   {
+    id: "PENDING_CLIENT_ACK",
+    title: "Awaiting Client Ack",
+    icon: <UserCheck size={18} className="text-cyan-400" />,
+    statuses: ["PENDING_CLIENT_ACK"],
+    borderClass: "border-cyan-500",
+    bgClass: "bg-cyan-500/10",
+  },
+  {
     id: "COMPLETED",
     title: "Closed & Final",
     icon: <CheckCircle2 size={18} className="text-green-400" />,
-    statuses: ["COMPLETED", "REJECTED", "DELAYED", "ON_HOLD", "CANCELLED"],
+    statuses: ["COMPLETED", "ACKNOWLEDGED", "REJECTED", "DELAYED", "ON_HOLD", "CANCELLED"],
     borderClass: "border-green-500",
     bgClass: "bg-green-500/10",
   },
@@ -72,7 +81,6 @@ export default function PatchBoardPage() {
     selectedAssignee, setSelectedAssignee,
     includeDeleted, setIncludeDeleted,
     updateTaskStatus,
-    addComment,
     deleteTask,
     restoreDeletedTask,
     refresh,
@@ -224,7 +232,7 @@ export default function PatchBoardPage() {
             setSelectedTask(null);
           }}
           onCommentAdded={async (id, content, files) => {
-            const updated = await addComment(id, content, files);
+            const updated = await addTaskComment(id, content, files);
             setSelectedTask(updated);
           }}
           onDelete={async (id) => {

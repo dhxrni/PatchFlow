@@ -12,6 +12,7 @@ import ReportsPage from './pages/ReportsPage';
 import AdminPage from './pages/AdminPage';
 import SettingsPage from './pages/SettingsPage';
 import { useAuthStore } from './store/authStore';
+import ForcePasswordChangeModal from './components/ForcePasswordChangeModal';
 
 const ProtectedRoute = ({ children }: { children: any }) => {
   const user = useAuthStore((state) => state.user);
@@ -32,46 +33,51 @@ const AdminRoute = ({ children }: { children: any }) => {
 
 function App() {
   return (
-    <BrowserRouter basename="/patchflowui">
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        
-        {/* Protected Routes */}
-        <Route 
-          path="/" 
-          element={
-            <ProtectedRoute>
-              <Layout />
-            </ProtectedRoute>
-          }
-        >
-          <Route index element={<Dashboard />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="patches" element={
-            <ErrorBoundary fallbackTitle="Patch Board Error">
-              <PatchBoardPage />
-            </ErrorBoundary>
-          } />
-          <Route path="tasks" element={<Navigate to="/patches" replace />} />
-          <Route path="modules" element={<ModulesPage />} />
-          <Route path="assignments" element={<ModuleAssignmentsPage />} />
-          <Route path="hierarchy" element={<ResourceHierarchyPage />} />
-          <Route path="reports" element={
-            <ErrorBoundary fallbackTitle="Reports Error">
-              <ReportsPage />
-            </ErrorBoundary>
-          } />
+    <>
+      {/* TOGGLE: For LOCAL RUN change basename="/" — For DEPLOYMENT use basename="/patchflowui" */}
+      {/* LOCAL RUN: <BrowserRouter basename="/"> */}
+      <BrowserRouter basename="/">
+        <Routes>
+          <Route path="/login" element={<Login />} />
 
-          <Route path="admin" element={
-            <AdminRoute>
-              <ErrorBoundary fallbackTitle="Admin Panel Error">
-                <AdminPage />
+          {/* Protected Routes */}
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <ForcePasswordChangeModal />
+                <Layout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<Dashboard />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route path="patches" element={
+              <ErrorBoundary fallbackTitle="Patch Board Error">
+                <PatchBoardPage />
               </ErrorBoundary>
-            </AdminRoute>
-          } />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+            } />
+            <Route path="tasks" element={<Navigate to="/patches" replace />} />
+            <Route path="modules" element={<ModulesPage />} />
+            <Route path="assignments" element={<ModuleAssignmentsPage />} />
+            <Route path="hierarchy" element={<ResourceHierarchyPage />} />
+            <Route path="reports" element={
+              <ErrorBoundary fallbackTitle="Reports Error">
+                <ReportsPage />
+              </ErrorBoundary>
+            } />
+
+            <Route path="admin" element={
+              <AdminRoute>
+                <ErrorBoundary fallbackTitle="Admin Panel Error">
+                  <AdminPage />
+                </ErrorBoundary>
+              </AdminRoute>
+            } />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </>
   );
 }
 

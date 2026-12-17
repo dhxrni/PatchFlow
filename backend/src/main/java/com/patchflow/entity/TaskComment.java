@@ -2,8 +2,6 @@ package com.patchflow.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.List;
@@ -37,7 +35,7 @@ public class TaskComment {
     @Column(name = "authorRole")
     private String authorRole;
 
-    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    @Convert(converter = StringListJsonConverter.class)
     @Column(name = "files", columnDefinition = "json")
     private List<String> files;
 

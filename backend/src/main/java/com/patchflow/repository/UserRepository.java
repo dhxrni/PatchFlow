@@ -20,4 +20,7 @@ public interface UserRepository extends JpaRepository<User, String> {
 
     @Query("SELECT COUNT(u) FROM User u WHERE u.isActive = true")
     long countActiveUsers();
+
+    @Query("SELECT u FROM User u LEFT JOIN FETCH u.modules WHERE u.userId = :userId")
+    java.util.Optional<User> findByIdWithModules(@Param("userId") String userId);
 }

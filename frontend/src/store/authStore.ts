@@ -11,6 +11,7 @@ interface User {
   firstName?: string;
   lastName?: string;
   designation?: string;
+  mustChangePassword?: boolean;
 }
 
 interface AuthState {

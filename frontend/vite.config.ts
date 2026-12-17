@@ -19,7 +19,11 @@ export default defineConfig(({ mode, command }) => {
   }
 
   return {
-    base: '/patchflowui/',
+    // ── TOGGLE: Comment ONE, uncomment THE OTHER ──
+    // LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
+    //base: '/',
+    // DEPLOYMENT → uncomment below, comment the LOCAL RUN line
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),

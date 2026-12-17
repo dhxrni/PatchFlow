@@ -3,7 +3,7 @@ import api from '../api/client';
 import {
   Activity, CheckCircle, Clock, RotateCcw, FileText, UserCheck,
   ShieldCheck, Code2, Search, XCircle, PauseCircle, TimerOff,
-  Ban, ArrowRight, X, Layers
+  Ban, ArrowRight, X, Layers, CheckCheck
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
@@ -127,11 +127,11 @@ const STAGES: {
       label: 'Draft',
       icon: <FileText size={18} />,
       gradient: 'from-slate-500 to-slate-600',
-      ring: 'ring-slate-400/40',
-      bg: 'bg-slate-500/10',
-      text: 'text-slate-400',
-      border: 'border-slate-500/30',
-      glow: 'shadow-slate-500/20',
+      ring: 'ring-gray-400/40',
+      bg: 'bg-gray-500/10',
+      text: 'text-gray-400',
+      border: 'border-gray-500/30',
+      glow: 'shadow-gray-500/20',
       chartColor: '#94a3b8',
     },
     {
@@ -229,6 +229,30 @@ const STAGES: {
       border: 'border-emerald-500/30',
       glow: 'shadow-emerald-500/20',
       chartColor: '#34d399',
+    },
+    {
+      status: 'PENDING_CLIENT_ACK',
+      label: 'Pending Client Ack',
+      icon: <UserCheck size={18} />,
+      gradient: 'from-cyan-500 to-cyan-600',
+      ring: 'ring-cyan-400/40',
+      bg: 'bg-cyan-500/10',
+      text: 'text-cyan-400',
+      border: 'border-cyan-500/30',
+      glow: 'shadow-cyan-500/20',
+      chartColor: '#22d3ee',
+    },
+    {
+      status: 'ACKNOWLEDGED',
+      label: 'Acknowledged',
+      icon: <CheckCheck size={18} />,
+      gradient: 'from-teal-500 to-teal-600',
+      ring: 'ring-teal-400/40',
+      bg: 'bg-teal-500/10',
+      text: 'text-teal-400',
+      border: 'border-teal-500/30',
+      glow: 'shadow-teal-500/20',
+      chartColor: '#2dd4bf',
     },
     {
       status: 'RETURNED_TO_DEVELOPER',
@@ -399,8 +423,7 @@ const Dashboard = () => {
   };
 
   const handleCommentAdded = async (taskId: string, content: string, files?: string[]) => {
-    await api.post(`/tasks/${taskId}/comments`, { content, files });
-    const res = await api.get(`/tasks/${taskId}`);
+    const res = await api.post(`/tasks/${taskId}/comments`, { content, files });
     setSelectedTask(res.data);
   };
 

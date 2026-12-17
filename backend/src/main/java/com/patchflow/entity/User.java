@@ -29,6 +29,7 @@ public class User {
     @Column(name = "passwordHash", nullable = false)
     private String passwordHash;
 
+    @Builder.Default
     @Column(name = "role", nullable = false)
     private String role = "DEVELOPER";
 
@@ -47,6 +48,7 @@ public class User {
     @Column(name = "previousDesignation")
     private String previousDesignation;
 
+    @Builder.Default
     @Column(name = "isActive", nullable = false)
     @JdbcTypeCode(SqlTypes.TINYINT)
     private boolean isActive = true;
@@ -87,7 +89,12 @@ public class User {
     @Builder.Default
     private List<Notification> notifications = new ArrayList<>();
 
-    @ManyToMany(mappedBy = "users")
+    @ManyToMany
+    @JoinTable(
+        name = "change_req_UserModules",
+        joinColumns = @JoinColumn(name = "B", referencedColumnName = "userId"),
+        inverseJoinColumns = @JoinColumn(name = "A", referencedColumnName = "moduleId")
+    )
     @Builder.Default
     private List<AppModule> modules = new ArrayList<>();
 

@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Settings, Mail, Phone, User, Save, AlertCircle, CheckCircle, Lock, KeyRound } from 'lucide-react';
+import { Settings, Mail, Phone, User, Save, AlertCircle, CheckCircle, Lock, KeyRound, Eye, EyeOff } from 'lucide-react';
 import api from '../api/client';
 import { changePassword } from '../api/users';
 import { useAuthStore } from '../store/authStore';
+import { usePasswordPeek } from '../hooks/usePasswordPeek';
 
 export default function SettingsPage() {
   const user = useAuthStore(state => state.user);
@@ -23,6 +24,9 @@ export default function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdMessage, setPwdMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const { visible: showCurrentPwd, reveal: revealCurrentPwd } = usePasswordPeek();
+  const { visible: showNewPwd, reveal: revealNewPwd } = usePasswordPeek();
+  const { visible: showConfirmPwd, reveal: revealConfirmPwd } = usePasswordPeek();
 
   useEffect(() => {
     api.get('/users/me')
@@ -246,13 +250,22 @@ export default function SettingsPage() {
                 <Lock size={16} className="text-gray-400" />
                 Current Password
               </label>
-              <input
-                type="password"
-                placeholder="Enter current password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full bg-gray-950/40 border border-gray-700/60 rounded-xl px-4 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
-              />
+              <div className="relative">
+                <input
+                  type={showCurrentPwd ? 'text' : 'password'}
+                  placeholder="Enter current password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full bg-gray-950/40 border border-gray-700/60 rounded-xl pl-4 pr-10 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={revealCurrentPwd}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
+                >
+                  {showCurrentPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </div>
 
             {/* New Password */}
@@ -261,13 +274,22 @@ export default function SettingsPage() {
                 <Lock size={16} className="text-gray-400" />
                 New Password
               </label>
-              <input
-                type="password"
-                placeholder="Enter new password (min. 8 characters)"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full bg-gray-950/40 border border-gray-700/60 rounded-xl px-4 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
-              />
+              <div className="relative">
+                <input
+                  type={showNewPwd ? 'text' : 'password'}
+                  placeholder="Enter new password (min. 8 characters)"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full bg-gray-950/40 border border-gray-700/60 rounded-xl pl-4 pr-10 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={revealNewPwd}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
+                >
+                  {showNewPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </div>
 
             {/* Confirm Password */}
@@ -276,13 +298,22 @@ export default function SettingsPage() {
                 <Lock size={16} className="text-gray-400" />
                 Confirm New Password
               </label>
-              <input
-                type="password"
-                placeholder="Confirm new password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full bg-gray-950/40 border border-gray-700/60 rounded-xl px-4 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
-              />
+              <div className="relative">
+                <input
+                  type={showConfirmPwd ? 'text' : 'password'}
+                  placeholder="Confirm new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full bg-gray-950/40 border border-gray-700/60 rounded-xl pl-4 pr-10 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={revealConfirmPwd}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
+                >
+                  {showConfirmPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </div>
 
             {/* Submit Button */}

@@ -93,15 +93,24 @@ public class TaskController {
     @PostMapping("/{id}/comments")
     public ResponseEntity<?> addComment(@PathVariable String id, @RequestBody Map<String, Object> body,
             HttpServletRequest req) {
-        User user = Auth.require(req);
-        String content = (String) body.get("content");
-        if (content == null)
-            return ResponseEntity.badRequest().body(Map.of("error", "Missing required fields"));
+        System.out.println("[DEBUG TaskController] Entering addComment for task: " + id);
         try {
-            return ResponseEntity.status(HttpStatus.CREATED)
-                    .body(taskService.addComment(id, user.getUserId(), content, body.get("files")));
+            User user = Auth.require(req);
+            System.out.println("[DEBUG TaskController] Auth.require succeeded. User: " + user.getUsername() + " Role: " + user.getRole());
+            String content = (String) body.get("content");
+            if (content == null)
+                return ResponseEntity.badRequest().body(Map.of("error", "Missing required fields"));
+            Map<String, Object> result = taskService.addComment(id, user.getUserId(), content, body.get("files"));
+            System.out.println("[DEBUG TaskController] taskService.addComment succeeded!");
+            return ResponseEntity.status(HttpStatus.CREATED).body(result);
         } catch (ResponseStatusException ex) {
+            System.out.println("[DEBUG TaskController] ResponseStatusException caught! Code: " + ex.getStatusCode() + " Reason: " + ex.getReason());
+            ex.printStackTrace();
             return ResponseEntity.status(ex.getStatusCode()).body(Map.of("error", ex.getReason()));
+        } catch (Throwable t) {
+            System.out.println("[DEBUG TaskController] Unexpected exception caught! Message: " + t.getMessage());
+            t.printStackTrace();
+            throw t;
         }
     }
 
@@ -114,6 +123,19 @@ public class TaskController {
         try {
             return ResponseEntity.status(HttpStatus.CREATED)
                     .body(taskService.uploadAttachment(id, user.getUserId(), file));
+        } catch (ResponseStatusException ex) {
+            return ResponseEntity.status(ex.getStatusCode()).body(Map.of("error", ex.getReason()));
+        }
+    }
+
+    @DeleteMapping("/{id}/attachments/{attachmentId}")
+    public ResponseEntity<?> deleteAttachment(
+            @PathVariable String id,
+            @PathVariable String attachmentId,
+            HttpServletRequest req) {
+        User user = Auth.require(req);
+        try {
+            return ResponseEntity.ok(taskService.deleteAttachment(id, attachmentId, user.getUserId(), user.getRole()));
         } catch (ResponseStatusException ex) {
             return ResponseEntity.status(ex.getStatusCode()).body(Map.of("error", ex.getReason()));
         }

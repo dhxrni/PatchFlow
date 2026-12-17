@@ -26,6 +26,7 @@ public class Task {
     @Column(name = "id", nullable = false)
     private String id;
 
+    @Builder.Default
     @Column(name = "clientRequestId", nullable = false)
     private int clientRequestId = 0;
 
@@ -35,6 +36,7 @@ public class Task {
     @Column(name = "description", nullable = false, columnDefinition = "text")
     private String description;
 
+    @Builder.Default
     @Column(name = "status", nullable = false)
     private String status = "DRAFT";
 
@@ -79,6 +81,7 @@ public class Task {
     @Column(name = "updatedAt", nullable = false)
     private Instant updatedAt = Instant.now();
 
+    @Builder.Default
     @Column(name = "lifecycleStatus", nullable = false)
     private int lifecycleStatus = 0;
 
@@ -104,6 +107,18 @@ public class Task {
 
     @Column(name = "deployment_target", length = 255)
     private String deploymentTarget;
+
+    @Column(name = "acknowledgedBy", length = 36)
+    private String acknowledgedBy;
+
+    @Column(name = "acknowledgedAt")
+    private Instant acknowledgedAt;
+
+    @Column(name = "managerAcknowledgedBy", length = 36)
+    private String managerAcknowledgedBy;
+
+    @Column(name = "managerAcknowledgedAt")
+    private Instant managerAcknowledgedAt;
 
     // ── Singular relations ───────────────────────────────────────────────────
 
