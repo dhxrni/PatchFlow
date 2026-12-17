@@ -1,153 +1,377 @@
 ================================================================================
-           PATCHFLOW-V2: SWITCHING GUIDE & WAR BUILD INSTRUCTIONS
+              PATCHFLOW-V2: DEPLOYMENT & WAR BUILD GUIDE
 ================================================================================
 
-HOW THE APP IS DEPLOYED (Server: http://10.1.2.78:8082)
-------------------------------------------------------------------------
-  Frontend WAR  -->  patchflow-frontend.war  -->  served at /patchflowui/
-  Backend WAR   -->  patchflow.war           -->  served at /patchflow/
-  API base URL  -->  http://10.1.2.78:8082/patchflow/api
-  Context root is enforced by each WAR's WEB-INF\jboss-web.xml file.
-
---------------------------------------------------------------------------------
-PART 1: CHANGES TO MAKE BEFORE BUILDING / RUNNING
+OVERVIEW
 --------------------------------------------------------------------------------
 
-A. FRONTEND CHANGES:
---------------------
-1) File: frontend/vite.config.ts
-   - LOCAL RUN:
-       base: '/',
-       //base: '/patchflowui/',
-   - DEPLOYMENT:
-       //base: '/',
-       base: '/patchflowui/',
+PatchFlow consists of two independently deployable applications:
 
-   CURRENT STATE: DEPLOYMENT  (ok, no change needed before building)
+1. Frontend: React + TypeScript + Vite
+2. Backend: Java + Spring Boot + MySQL
 
-2) File: frontend/src/App.tsx
-   - LOCAL RUN:
-       <BrowserRouter basename="/">
-       {/* <BrowserRouter basename="/patchflowui"> */}
-   - DEPLOYMENT:
-       {/* <BrowserRouter basename="/"> */}
-       <BrowserRouter basename="/patchflowui">
+Both applications support WAR-based deployment on compatible
+JBoss/WildFly application servers.
 
-   CURRENT STATE: DEPLOYMENT  (ok, no change needed before building)
+Actual server addresses, credentials, and internal infrastructure
+configuration are intentionally excluded from this document.
 
-3) File: frontend/.env.production  (baked in at build time, not stored in WAR)
-   - Ensure the backend API URL points to the deployment server:
-       VITE_API_URL=http://10.1.2.78:8082/patchflow/api
+================================================================================
+APPLICATION DEPLOYMENT STRUCTURE
+================================================================================
 
-   CURRENT STATE: DEPLOYMENT  (ok, no change needed before building)
+Frontend WAR:
+  File: patchflow-frontend.war
+  Context Root: /patchflowui/
 
-B. BACKEND CHANGES:
--------------------
-1) File: backend/src/main/resources/application.yml  -->  app.upload-dir
+Backend WAR:
+  File: patchflow.war
+  Context Root: /patchflow/
 
-   *** MUST CHANGE BEFORE BUILDING BACKEND WAR FOR DEPLOYMENT! ***
+Example Deployment URLs:
 
-   - LOCAL RUN:
-       upload-dir: D:\soft\upcl\office 2\patchflow-v2\backend\uploads
-       #upload-dir: /server/path/to/uploads
+  Frontend:
+    http://<SERVER_HOST>:<PORT>/patchflowui/
 
-   - DEPLOYMENT:
-       #upload-dir: D:\soft\upcl\office 2\patchflow-v2\backend\uploads
-       upload-dir: /server/path/to/uploads   <-- ask deployment team for real path
+  Backend API:
+    http://<SERVER_HOST>:<PORT>/patchflow/api
 
-   CURRENT STATE: LOCAL RUN  <-- CHANGE THIS before building the backend WAR!
+Replace SERVER_HOST and PORT with values supplied by the
+deployment administrator.
 
-   NOTE: Ask the deployment team for the exact path on the JBoss/WildFly server
-         where file attachments should be stored, then set it here.
+Application context roots are configured through the appropriate
+JBoss/WildFly deployment descriptors.
 
-2) File: backend/src/main/resources/application.yml  -->  app.cors.allowed-origins
-   - Already correct for deployment (no change needed):
-       allowed-origins: http://10.1.2.78:8082,http://localhost:5173,http://localhost:3000
+================================================================================
+PART 1: LOCAL DEVELOPMENT VS SERVER DEPLOYMENT
+================================================================================
 
-   CURRENT STATE: DEPLOYMENT  (ok, no change needed)
-
+A. FRONTEND CONFIGURATION
 --------------------------------------------------------------------------------
-PART 2: BUILD FRONTEND WAR (From a New Terminal)
---------------------------------------------------------------------------------
-NOTE: If your frontend source code has not changed since the last build,
-      the existing Release\patchflow-frontend.war is already correct.
-      Only rebuild if you changed frontend source files.
 
-Open a new PowerShell terminal and run:
+1. File: frontend/vite.config.ts
 
-cd "d:\soft\upcl\office 2\patchflow-v2\frontend"
+LOCAL DEVELOPMENT:
 
-# Step 1: Compile TypeScript & Build static bundle
+    base: '/',
+
+DEPLOYMENT:
+
+    base: '/patchflowui/',
+
+Ensure the appropriate configuration is active before building.
+
+
+2. File: frontend/src/App.tsx
+
+LOCAL DEVELOPMENT:
+
+    <BrowserRouter basename="/">
+
+DEPLOYMENT:
+
+    <BrowserRouter basename="/patchflowui">
+
+Only the appropriate router configuration should be active.
+
+
+3. File: frontend/.env.production
+
+Configure the frontend API endpoint for the target environment.
+
+Example:
+
+    VITE_API_URL=http://<SERVER_HOST>:<PORT>/patchflow/api
+
+Use the actual deployment endpoint provided by the administrator.
+
+Do not commit production credentials or private infrastructure
+configuration.
+
+================================================================================
+B. BACKEND CONFIGURATION
+================================================================================
+
+1. File: backend/src/main/resources/application.yml
+
+UPLOAD STORAGE CONFIGURATION
+
+The application requires a directory for storing uploaded files.
+
+LOCAL DEVELOPMENT:
+
+    upload-dir: <LOCAL_UPLOAD_DIRECTORY>
+
+SERVER DEPLOYMENT:
+
+    upload-dir: <SERVER_UPLOAD_DIRECTORY>
+
+The deployment administrator must provide the correct server-side
+storage location.
+
+Ensure the application server has appropriate read/write permissions.
+
+
+2. DATABASE CONFIGURATION
+
+PatchFlow uses MySQL.
+
+Database connection settings must be configured according to
+the deployment environment.
+
+Required configuration:
+
+    Database Host
+    Database Port
+    Database Name
+    Database Username
+    Database Password
+
+Credentials must be managed securely.
+
+Do not expose production database passwords, internal database
+addresses, or other sensitive configuration in public repositories.
+
+
+3. CORS CONFIGURATION
+
+Configure allowed frontend origins according to the deployment
+environment.
+
+Example:
+
+    allowed-origins: http://<FRONTEND_HOST>:<PORT>
+
+Only authorized origins should be permitted in production.
+
+================================================================================
+PART 2: BUILD FRONTEND WAR
+================================================================================
+
+PREREQUISITES
+
+- Node.js 20+
+- npm
+- Java JDK with jar utility
+- Required frontend dependencies
+
+Open PowerShell.
+
+STEP 1: Navigate to frontend directory
+
+    cd frontend
+
+STEP 2: Install dependencies
+
+    npm install
+
+STEP 3: Build frontend
+
+    npm run build
+
+STEP 4: Prepare deployment descriptor
+
+    New-Item -ItemType Directory -Path "dist\WEB-INF" -Force
+
+    Copy-Item "jboss-web.xml" -Destination "dist\WEB-INF\jboss-web.xml" -Force
+
+STEP 5: Generate frontend WAR
+
+    if (Test-Path "patchflow-frontend.war") {
+        Remove-Item "patchflow-frontend.war"
+    }
+
+    jar -cf "patchflow-frontend.war" -C dist .
+
+STEP 6: Copy WAR to release directory
+
+    Copy-Item "patchflow-frontend.war" -Destination "..\Release\patchflow-frontend.war" -Force
+
+EXPECTED OUTPUT
+
+    Release/
+        patchflow-frontend.war
+
+NOTE:
+
+Verify the deployment descriptor and frontend API configuration
+before creating a production release.
+
+================================================================================
+PART 3: BUILD BACKEND WAR
+================================================================================
+
+PREREQUISITES
+
+- Java JDK 17
+- Apache Maven
+- Compatible MySQL database
+- Required application configuration
+
+STEP 1: Navigate to backend directory
+
+    cd backend
+
+STEP 2: Build backend
+
+    mvn clean package -DskipTests
+
+STEP 3: Copy generated WAR
+
+    Copy-Item "target\patchflow-api-1.0.0.war" -Destination "..\Release\patchflow.war" -Force
+
+EXPECTED OUTPUT
+
+    Release/
+        patchflow.war
+
+IMPORTANT:
+
+Before deploying, verify:
+
+1. Database connectivity
+2. Database schema compatibility
+3. Application configuration
+4. Upload directory permissions
+5. Authentication settings
+6. Application server compatibility
+
+================================================================================
+PART 4: BUILD FRONTEND AND BACKEND
+================================================================================
+
+The following commands build both applications.
+
+Run from the project root using PowerShell.
+
+# FRONTEND
+
+cd frontend
+
+npm install
+
 npm run build
 
-# Step 2: Ensure WEB-INF directory exists inside dist and copy jboss-web.xml
 New-Item -ItemType Directory -Path "dist\WEB-INF" -Force
+
 Copy-Item "jboss-web.xml" -Destination "dist\WEB-INF\jboss-web.xml" -Force
 
-# Step 3: Package into WAR
-if (Test-Path "patchflow-frontend.war") { Remove-Item "patchflow-frontend.war" }
+if (Test-Path "patchflow-frontend.war") {
+    Remove-Item "patchflow-frontend.war"
+}
+
 jar -cf "patchflow-frontend.war" -C dist .
 
-# Step 4: Copy to Release folder
+New-Item -ItemType Directory -Path "..\Release" -Force
+
 Copy-Item "patchflow-frontend.war" -Destination "..\Release\patchflow-frontend.war" -Force
 
-Write-Host "Frontend WAR created and copied to Release\patchflow-frontend.war successfully!" -ForegroundColor Green
 
+# BACKEND
 
---------------------------------------------------------------------------------
-PART 3: BUILD BACKEND WAR (From a New Terminal)
---------------------------------------------------------------------------------
-BEFORE RUNNING THIS: Make sure you have updated upload-dir in application.yml
-to the server path first! (See PART 1 > B.1 above)
+cd ../backend
 
-Open a new PowerShell terminal and run:
-
-cd "d:\soft\upcl\office 2\patchflow-v2\backend"
-
-# Step 1: Clean and package with Maven (skipping unit tests for fast build)
 mvn clean package -DskipTests
 
-# Step 2: Copy the generated WAR to Release folder (renaming to patchflow.war)
-#         The backend WEB-INF\jboss-web.xml sets context-root to "patchflow"
-#         so the app is always served at /patchflow/ regardless of the WAR filename.
 Copy-Item "target\patchflow-api-1.0.0.war" -Destination "..\Release\patchflow.war" -Force
 
-Write-Host "Backend WAR created and copied to Release\patchflow.war successfully!" -ForegroundColor Green
 
+# BUILD COMPLETE
 
---------------------------------------------------------------------------------
-PART 4: ALL-IN-ONE BUILD SCRIPT (FRONTEND + BACKEND -> RELEASE)
---------------------------------------------------------------------------------
-BEFORE RUNNING: Update upload-dir in application.yml to the server path first!
-
-You can copy-paste this entire block into a single PowerShell terminal:
-
-# 1. FRONTEND BUILD
-cd "d:\soft\upcl\office 2\patchflow-v2\frontend"
-npm run build
-New-Item -ItemType Directory -Path "dist\WEB-INF" -Force
-Copy-Item "jboss-web.xml" -Destination "dist\WEB-INF\jboss-web.xml" -Force
-if (Test-Path "patchflow-frontend.war") { Remove-Item "patchflow-frontend.war" }
-jar -cf "patchflow-frontend.war" -C dist .
-Copy-Item "patchflow-frontend.war" -Destination "..\Release\patchflow-frontend.war" -Force
-
-# 2. BACKEND BUILD
-cd "d:\soft\upcl\office 2\patchflow-v2\backend"
-mvn clean package -DskipTests
-Copy-Item "target\patchflow-api-1.0.0.war" -Destination "..\Release\patchflow.war" -Force
-
-Write-Host "`n>>> Both WARs built and placed in Release folder successfully! <<<`n" -ForegroundColor Green
+Write-Host "Frontend and Backend WAR packages generated."
 
 ================================================================================
-WHAT TO SEND TO DEPLOYMENT TEAM
+PART 5: DEPLOYMENT PROCEDURE
 ================================================================================
 
-After building, share BOTH files from the Release\ folder:
+After building, the Release directory should contain:
 
-  1. Release\patchflow-frontend.war   -->  deploy at context root /patchflowui
-  2. Release\patchflow.war            -->  deploy at context root /patchflow
-                                          (enforced by backend WEB-INF\jboss-web.xml)
+    Release/
+        patchflow-frontend.war
+        patchflow.war
 
-Ask the deployment team to UNDEPLOY the old WARs first, then deploy these.
+DEPLOYMENT STEPS
 
+1. Verify both WAR packages were generated successfully.
+
+2. Confirm the target application server is available.
+
+3. Validate the required environment configuration.
+
+4. Back up the currently deployed application.
+
+5. Coordinate with the deployment administrator.
+
+6. Undeploy the previous application versions if required.
+
+7. Deploy the updated frontend WAR.
+
+8. Deploy the updated backend WAR.
+
+9. Verify database connectivity.
+
+10. Verify application authentication and API connectivity.
+
+11. Test core application workflows.
+
+12. Monitor application logs for deployment errors.
+
+================================================================================
+PART 6: POST-DEPLOYMENT VALIDATION
+================================================================================
+
+Validate the following:
+
+[ ] Frontend application loads successfully
+
+[ ] Backend API responds correctly
+
+[ ] Database connectivity works
+
+[ ] User authentication works
+
+[ ] Role-based access control works
+
+[ ] Dashboard loads successfully
+
+[ ] Patch creation works
+
+[ ] Task assignment works
+
+[ ] Workflow transitions work
+
+[ ] File uploads work
+
+[ ] Notifications function as configured
+
+[ ] Reports load successfully
+
+[ ] Application logs contain no critical errors
+
+================================================================================
+PART 7: SECURITY & CONFIGURATION NOTES
+================================================================================
+
+The following information must not be published in public
+repositories:
+
+- Production database credentials
+- Internal server IP addresses
+- Private API endpoints
+- Authentication tokens
+- API keys
+- Internal network topology
+- Production environment files
+- Private infrastructure configuration
+- Sensitive application logs
+- Confidential organizational information
+
+Use environment-specific configuration for deployment.
+
+Store sensitive credentials in approved secret-management systems.
+
+Restrict production infrastructure access to authorized personnel.
+
+================================================================================
+END OF DOCUMENT
 ================================================================================
