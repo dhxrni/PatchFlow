@@ -43,7 +43,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .addResourceLocations(resourceLocation);
     }
 
-    @Value("${app.cors.allowed-origins:http://10.1.2.78:8082,http://localhost:5173}")
+    @Value("${app.cors.allowed-origins:http://xxxx:8082,http://localhost:5173}")
     private String allowedOriginsStr;
 
     /** CORS configuration — mirrors app.use(cors()) from Express. */

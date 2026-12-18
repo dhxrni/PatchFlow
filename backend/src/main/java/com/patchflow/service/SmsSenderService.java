@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 @Slf4j
 public class SmsSenderService {
 
-    @Value("${app.sms.metering-url:http://10.1.2.60:8080/metering/SmsStack}")
+    @Value("${app.sms.metering-url:http://xxxx:8080/metering/SmsStack}")
     private String soapUrl;
 
     @Value("${app.sms.enabled:false}")

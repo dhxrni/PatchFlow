@@ -40,9 +40,9 @@ server:
 app:
   # ── TOGGLE: Comment ONE, uncomment THE OTHER ──
   # LOCAL RUN  → uncomment below, comment the DEPLOYMENT line
-  #upload-dir: D:\soft\upcl\office 2\patchflow-v2\backend\uploads
+  #upload-dir: ./uploads
   # DEPLOYMENT → uncomment below, comment the LOCAL RUN line
-  upload-dir: D:\soft\upcl\office 2\patchflow-v2\backend\uploads
+  upload-dir: ./uploads
 
   cors: 
 
